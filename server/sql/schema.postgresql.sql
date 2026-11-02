@@ -139,3 +139,13 @@ ADD COLUMN IF NOT EXISTS localizacao TEXT NOT NULL DEFAULT '';
 
 ALTER TABLE equipamentos
 ADD COLUMN IF NOT EXISTS empresa_locadora TEXT NOT NULL DEFAULT '';
+
+-- Códigos temporários para recuperação de senha (hash do código, nunca o código em texto).
+CREATE TABLE IF NOT EXISTS recuperacao_senhas (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    email TEXT NOT NULL,
+    codigo_hash TEXT NOT NULL,
+    expira_em TIMESTAMPTZ NOT NULL,
+    criado_em TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_recuperacao_senhas_email ON recuperacao_senhas(email, expira_em);

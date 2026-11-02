@@ -1,6 +1,7 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as Crypto from 'expo-crypto';
 import * as FileSystem from 'expo-file-system/legacy';
+import * as ImagePicker from 'expo-image-picker';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import * as SQLite from 'expo-sqlite';
@@ -50,7 +51,9 @@ type EquipamentoBanco = {
   empresa_locadora: string;
 };
 
-type Tela = 'inicio' | 'lista' | 'cadastro' | 'login' | 'registro' | 'leitor' | 'detalhes' | 'contratos' | 'responsaveis' | 'historico' | 'perfil' | 'equipe' | 'relatorios';
+type Tela = 'inicio' | 'lista' | 'cadastro' | 'login' | 'registro' | 'recuperarSenha' | 'leitor' | 'detalhes' | 'contratos' | 'responsaveis' | 'historico' | 'perfil' | 'equipe' | 'relatorios';
+type Contrato = { id: string; fornecedor: string; numero: string; data_inicio: string; data_vencimento: string; observacoes: string };
+
 type MembroEquipe = { id: string; nome: string; email: string; papel: 'admin' | 'membro'; };
 type Evento = { id: string; equipamento_id: string; hostname: string; tipo: string; titulo: string; descricao: string; autor: string; criado_em: string };
 type SessaoApi = { token: string; usuario: { id: string; nome: string; email: string; papel: 'admin' | 'membro' }; instituicao: { id: string; nome: string; tipo: 'individual' | 'profissional'; limite_usuarios: number; codigo_convite: string | null } };
@@ -154,6 +157,26 @@ export default function TelaInicial() {
   const [emailLogado, setEmailLogado] = useState('');
   const [nomePerfil, setNomePerfil] = useState('');
   const [emailPerfil, setEmailPerfil] = useState('');
+  const [fotoPerfil, setFotoPerfil] = useState('');
+  const [temaEscuro, setTemaEscuro] = useState(false);
+  const [senhaAtual, setSenhaAtual] = useState('');
+  const [novaSenha, setNovaSenha] = useState('');
+  const [confirmarNovaSenha, setConfirmarNovaSenha] = useState('');
+  const [emailRecuperacao, setEmailRecuperacao] = useState('');
+  const [codigoRecuperacao, setCodigoRecuperacao] = useState('');
+  const [novaSenhaRecuperacao, setNovaSenhaRecuperacao] = useState('');
+  const [confirmarSenhaRecuperacao, setConfirmarSenhaRecuperacao] = useState('');
+  const [codigoEnviado, setCodigoEnviado] = useState(false);
+  const [contratos, setContratos] = useState<Contrato[]>([]);
+  const [mostrarFormularioContrato, setMostrarFormularioContrato] = useState(false);
+  const [contratoEditandoId, setContratoEditandoId] = useState<string | null>(null);
+  const [contratoFornecedor, setContratoFornecedor] = useState('');
+  const [contratoNumero, setContratoNumero] = useState('');
+  const [contratoInicio, setContratoInicio] = useState('');
+  const [contratoVencimento, setContratoVencimento] = useState('');
+  const [contratoObservacoes, setContratoObservacoes] = useState('');
+  const [abaContratos, setAbaContratos] = useState<'contratos' | 'locacoes'>('contratos');
+
   const [tipoContaCadastro, setTipoContaCadastro] = useState<'individual' | 'profissional'>('individual');
   const [modoEquipeCadastro, setModoEquipeCadastro] = useState<'criar' | 'convite'>('criar');
   const [nomeInstituicaoCadastro, setNomeInstituicaoCadastro] = useState('');
@@ -165,6 +188,11 @@ export default function TelaInicial() {
   const [membrosEquipe, setMembrosEquipe] = useState<MembroEquipe[]>([]);
   const [awaitCodigoConviteAtual, setAwaitCodigoConviteAtual] = useState('');
   const isAdmin = papelUsuario === 'admin';
+  const cartaoTema = [estilos.cartao, temaEscuro && estilos.cartaoEscuro];
+  const campoTema = [estilos.campo, temaEscuro && estilos.campoEscuro];
+  const tituloTema = [estilos.tituloSecao, temaEscuro && estilos.textoClaro];
+  const rotuloTema = [estilos.rotulo, temaEscuro && estilos.textoClaro];
+  const ajudaTema = [estilos.textoAjuda, temaEscuro && estilos.textoSecundarioEscuro];
   const qrRef = useRef<any>(null);
 
   const [nomeUsuario, setNomeUsuario] = useState('');
@@ -183,6 +211,24 @@ export default function TelaInicial() {
     const row = await banco.getFirstAsync<{ valor: string }>('SELECT valor FROM cache_offline WHERE chave = ?;', chave);
     if (!row) return null;
     try { return JSON.parse(row.valor) as T; } catch { return null; }
+  }
+
+  useEffect(() => {
+    let ativo = true;
+    if (!banco) return;
+    banco.getFirstAsync<{ valor: string }>('SELECT valor FROM cache_offline WHERE chave = ?;', 'preferencia:temaEscuro')
+      .then((row) => {
+        if (!ativo || !row) return;
+        try { setTemaEscuro(Boolean(JSON.parse(row.valor))); } catch { setTemaEscuro(false); }
+      })
+      .catch(() => { if (ativo) setTemaEscuro(false); });
+    return () => { ativo = false; };
+  }, [banco]);
+
+  async function alternarTemaEscuro(ativado: boolean) {
+    setTemaEscuro(ativado);
+    try { if (banco) await guardarCache('preferencia:temaEscuro', ativado); }
+    catch { Alert.alert('Preferência não salva', 'O tema foi alterado, mas não foi possível salvar a preferência neste dispositivo.'); }
   }
 
   async function enfileirarOperacao(metodo: string, caminho: string, corpo: unknown = {}) {
@@ -399,6 +445,15 @@ export default function TelaInicial() {
     return () => clearInterval(timer);
   }, [banco, usuarioLogado, instituicaoId]);
 
+  useEffect(() => {
+    let ativo = true;
+    if (!banco || !emailLogado) { setFotoPerfil(''); return; }
+    banco.getFirstAsync<{ valor: string }>('SELECT valor FROM cache_offline WHERE chave = ?;', `fotoPerfil:${emailLogado.toLowerCase()}`)
+      .then((row) => { if (ativo && row?.valor) { try { setFotoPerfil(JSON.parse(row.valor)); } catch { setFotoPerfil(row.valor); } } })
+      .catch(() => { if (ativo) setFotoPerfil(''); });
+    return () => { ativo = false; };
+  }, [banco, emailLogado]);
+
   // LEITURA DE QR CODE: bloqueia leituras repetidas enquanto a câmera permanece no mesmo código.
   function prepararLeitorQr() {
     bloqueioLeituraQr.current = false;
@@ -430,21 +485,23 @@ export default function TelaInicial() {
 
   async function carregarDadosInstituicao(idInstituicao: string) {
     if (API_CENTRAL_ATIVA) {
-      let registros: any[]; let historico: Evento[]; let sessao: { usuario: { id: string; nome: string; email: string; papel: 'admin' | 'membro' }; instituicao: { id: string; nome: string; tipo: 'individual' | 'profissional'; limite_usuarios: number; codigo_convite: string | null } };
+      let registros: any[]; let historico: Evento[]; let contratosRemotos: Contrato[]; let sessao: { usuario: { id: string; nome: string; email: string; papel: 'admin' | 'membro' }; instituicao: { id: string; nome: string; tipo: 'individual' | 'profissional'; limite_usuarios: number; codigo_convite: string | null } };
       try {
-        [registros, historico, sessao] = await Promise.all([
+        [registros, historico, contratosRemotos, sessao] = await Promise.all([
           requisicaoApi<any[]>('/api/equipamentos'), requisicaoApi<Evento[]>('/api/historico'),
-          requisicaoApi<typeof sessao>('/api/auth/me'),
+          requisicaoApi<Contrato[]>('/api/contratos'), requisicaoApi<typeof sessao>('/api/auth/me'),
         ]);
         await guardarCache(`equipamentos:${idInstituicao}`, registros);
         await guardarCache(`historico:${idInstituicao}`, historico);
+        await guardarCache(`contratos:${idInstituicao}`, contratosRemotos);
         await guardarCache(`sessao:${idInstituicao}`, sessao);
       } catch (erro) {
-        const [equipamentosCache, historicoCache, sessaoCache] = await Promise.all([
-          lerCache<any[]>(`equipamentos:${idInstituicao}`), lerCache<Evento[]>(`historico:${idInstituicao}`), lerCache<any>(`sessao:${idInstituicao}`),
+        const [equipamentosCache, historicoCache, contratosCache, sessaoCache] = await Promise.all([
+          lerCache<any[]>(`equipamentos:${idInstituicao}`), lerCache<Evento[]>(`historico:${idInstituicao}`),
+          lerCache<Contrato[]>(`contratos:${idInstituicao}`), lerCache<any>(`sessao:${idInstituicao}`),
         ]);
         if (!equipamentosCache || !sessaoCache) throw new Error('Sem conexão e sem dados locais sincronizados. Conecte-se à internet uma vez para preparar o modo offline.');
-        registros = equipamentosCache; historico = historicoCache || []; sessao = sessaoCache;
+        registros = equipamentosCache; historico = historicoCache || []; contratosRemotos = contratosCache || []; sessao = sessaoCache;
       }
       const lista: Equipamento[] = registros.map((item: any) => ({
         id: String(item.id), hostname: item.hostname || '', numeroSerieDesktop: item.numero_serie_desktop || item.serie || '',
@@ -459,6 +516,7 @@ export default function TelaInicial() {
       }
       setEquipamentos(lista);
       setEventos(historico.map((h: any) => ({ ...h, criado_em: String(h.criado_em || '') })));
+      setContratos(contratosRemotos || []);
       setInstituicaoId(sessao.instituicao.id);
       setNomeInstituicaoAtual(sessao.instituicao.nome);
       setTipoInstituicaoAtual(sessao.instituicao.tipo);
@@ -486,6 +544,9 @@ export default function TelaInicial() {
     const historico = await banco!.getAllAsync<Evento>(
       'SELECT * FROM historico WHERE instituicao_id = ? ORDER BY criado_em DESC;', idInstituicao,
     );
+    const contratosLocais = await banco!.getAllAsync<Contrato>(
+      'SELECT id, fornecedor, numero, data_inicio, data_vencimento, observacoes FROM contratos WHERE instituicao_id = ? ORDER BY data_vencimento ASC;', idInstituicao,
+    );
     const inst = await banco!.getFirstAsync<{ id: string; nome: string; tipo: 'individual' | 'profissional'; codigo_convite: string | null }>(
       'SELECT id, nome, tipo, codigo_convite FROM instituicoes WHERE id = ?;', idInstituicao,
     );
@@ -494,6 +555,7 @@ export default function TelaInicial() {
     );
     setEquipamentos(lista);
     setEventos(historico);
+    setContratos(contratosLocais);
     setInstituicaoId(idInstituicao);
     setNomeInstituicaoAtual(inst?.nome || 'Minha instituição');
     setTipoInstituicaoAtual(inst?.tipo || 'individual');
@@ -745,6 +807,7 @@ export default function TelaInicial() {
     setEmailLogado('');
     setNomePerfil('');
     setEmailPerfil('');
+    setFotoPerfil('');
     setInstituicaoId(''); setNomeInstituicaoAtual(''); setMembrosEquipe([]); setPapelUsuario('admin');
     setEquipamentos([]); setEventos([]);
     setMenuAberto(false);
@@ -763,8 +826,30 @@ export default function TelaInicial() {
       return;
     }
     try {
-      if (API_CENTRAL_ATIVA) await requisicaoApi('/api/auth/me', { method: 'PATCH', body: JSON.stringify({ nome, email }) });
-      else await banco!.runAsync('UPDATE usuarios SET nome = ?, email = ? WHERE email = ?;', nome, email, emailLogado);
+      if (API_CENTRAL_ATIVA) {
+        await requisicaoApi('/api/auth/me', { method: 'PATCH', body: JSON.stringify({ nome, email }) });
+      } else {
+        await banco!.runAsync('UPDATE usuarios SET nome = ?, email = ? WHERE email = ?;', nome, email, emailLogado);
+      }
+      const cacheAuth = await banco!.getFirstAsync<{ salt: string; senha_hash: string; sessao: string }>(
+        'SELECT salt, senha_hash, sessao FROM autenticacao_offline WHERE email = ? COLLATE NOCASE;', emailLogado,
+      );
+      if (cacheAuth && email !== emailLogado.toLowerCase()) {
+        let sessaoCache: any = {};
+        try { sessaoCache = JSON.parse(cacheAuth.sessao); } catch { sessaoCache = {}; }
+        if (sessaoCache.usuario) { sessaoCache.usuario.nome = nome; sessaoCache.usuario.email = email; }
+        await banco!.runAsync(
+          'INSERT INTO autenticacao_offline (email,salt,senha_hash,sessao,atualizado_em) VALUES (?,?,?,?,?) ON CONFLICT(email) DO UPDATE SET salt=excluded.salt,senha_hash=excluded.senha_hash,sessao=excluded.sessao,atualizado_em=excluded.atualizado_em;',
+          email, cacheAuth.salt, cacheAuth.senha_hash, JSON.stringify(sessaoCache), new Date().toISOString(),
+        );
+        await banco!.runAsync('DELETE FROM autenticacao_offline WHERE email = ? COLLATE NOCASE;', emailLogado);
+        await banco!.runAsync('UPDATE cache_offline SET chave = ? WHERE chave = ?;', `fotoPerfil:${email}`, `fotoPerfil:${emailLogado.toLowerCase()}`);
+      } else if (cacheAuth) {
+        let sessaoCache: any = {};
+        try { sessaoCache = JSON.parse(cacheAuth.sessao); } catch { sessaoCache = {}; }
+        if (sessaoCache.usuario) { sessaoCache.usuario.nome = nome; sessaoCache.usuario.email = email; }
+        await banco!.runAsync('UPDATE autenticacao_offline SET sessao=?, atualizado_em=? WHERE email=? COLLATE NOCASE;', JSON.stringify(sessaoCache), new Date().toISOString(), emailLogado);
+      }
       setUsuarioLogado(nome);
       setEmailLogado(email);
       setNomePerfil(nome);
@@ -773,6 +858,191 @@ export default function TelaInicial() {
     } catch (e) {
       Alert.alert('Não foi possível salvar', 'Este e-mail pode já estar em uso. Confira e tente novamente.');
     }
+  }
+
+
+  async function selecionarFotoPerfil() {
+    try {
+      const permissao = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permissao.granted) {
+        Alert.alert('Permissão necessária', 'Permita o acesso às fotos para escolher uma imagem de perfil.');
+        return;
+      }
+      const resultado = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.78,
+      });
+      if (resultado.canceled || !resultado.assets?.[0]?.uri) return;
+      let uri = resultado.assets[0].uri;
+      if (FileSystem.documentDirectory) {
+        const destino = `${FileSystem.documentDirectory}perfil-${(emailLogado || 'usuario').replace(/[^a-z0-9]/gi, '_')}.jpg`;
+        try { await FileSystem.copyAsync({ from: uri, to: destino }); uri = destino; } catch { /* mantém URI selecionada se a cópia não for suportada */ }
+      }
+      setFotoPerfil(uri);
+      if (banco && emailLogado) await guardarCache(`fotoPerfil:${emailLogado.toLowerCase()}`, uri);
+      Alert.alert('Foto atualizada', 'A foto de perfil foi salva neste dispositivo.');
+    } catch {
+      Alert.alert('Não foi possível escolher a foto', 'Tente novamente e confira as permissões de fotos do aplicativo.');
+    }
+  }
+
+  async function removerFotoPerfil() {
+    setFotoPerfil('');
+    if (banco && emailLogado) await banco.runAsync('DELETE FROM cache_offline WHERE chave = ?;', `fotoPerfil:${emailLogado.toLowerCase()}`);
+  }
+
+  async function alterarSenhaUsuario() {
+    if (!banco || !emailLogado) return;
+    if (!senhaAtual || novaSenha.length < 8 || novaSenha !== confirmarNovaSenha) {
+      Alert.alert('Confira as senhas', 'Informe a senha atual, crie uma nova com pelo menos 8 caracteres e confirme-a corretamente.');
+      return;
+    }
+    try {
+      if (novaSenha === senhaAtual) {
+        Alert.alert('Escolha outra senha', 'A nova senha deve ser diferente da senha atual.');
+        return;
+      }
+
+      // Em modo central, o servidor é a fonte principal da senha. Em modo local,
+      // a autenticação original fica na tabela usuarios (não necessariamente em autenticacao_offline).
+      if (API_CENTRAL_ATIVA) {
+        await requisicaoApi('/api/auth/change-password', { method: 'POST', body: JSON.stringify({ senhaAtual, novaSenha }) });
+      } else {
+        const usuarioLocal = await banco.getFirstAsync<{ salt: string; senha_hash: string }>(
+          'SELECT salt, senha_hash FROM usuarios WHERE email = ? COLLATE NOCASE;', emailLogado,
+        );
+        const cacheOffline = await banco.getFirstAsync<{ salt: string; senha_hash: string }>(
+          'SELECT salt, senha_hash FROM autenticacao_offline WHERE email = ? COLLATE NOCASE;', emailLogado,
+        );
+        const credencial = usuarioLocal || cacheOffline;
+        if (!credencial || (await calcularHash(credencial.salt, senhaAtual)) !== credencial.senha_hash) {
+          Alert.alert('Senha atual incorreta', 'A senha atual não confere com a conta deste dispositivo. Confira e tente novamente.');
+          return;
+        }
+      }
+
+      const saltNovo = await gerarSalt();
+      const hashNovo = await calcularHash(saltNovo, novaSenha);
+      const agora = new Date().toISOString();
+      const cacheAuth = await banco.getFirstAsync<{ sessao: string }>(
+        'SELECT sessao FROM autenticacao_offline WHERE email = ? COLLATE NOCASE;', emailLogado,
+      );
+      if (cacheAuth) {
+        await banco.runAsync(
+          'UPDATE autenticacao_offline SET salt = ?, senha_hash = ?, atualizado_em = ? WHERE email = ? COLLATE NOCASE;',
+          saltNovo, hashNovo, agora, emailLogado,
+        );
+      }
+      if (!API_CENTRAL_ATIVA) {
+        await banco.runAsync('UPDATE usuarios SET salt = ?, senha_hash = ? WHERE email = ? COLLATE NOCASE;', saltNovo, hashNovo, emailLogado);
+      }
+      setSenhaAtual(''); setNovaSenha(''); setConfirmarNovaSenha('');
+      Alert.alert('Senha alterada', API_CENTRAL_ATIVA ? 'Sua senha foi alterada no servidor. Use a nova senha nos próximos acessos.' : 'Sua senha foi alterada neste dispositivo.');
+    } catch (erro) {
+      Alert.alert('Não foi possível alterar a senha', erro instanceof Error ? erro.message : 'Tente novamente.');
+    }
+  }
+
+  async function solicitarRecuperacaoSenha() {
+    const email = emailRecuperacao.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      Alert.alert('E-mail inválido', 'Informe o e-mail usado no cadastro.');
+      return;
+    }
+    if (!API_CENTRAL_ATIVA) {
+      Alert.alert('Recuperação indisponível', 'A recuperação segura por e-mail exige a API central configurada. Para uma conta local sem API, use um dispositivo em que ainda consiga entrar ou configure a API antes de precisar recuperar a senha.');
+      return;
+    }
+    try {
+      await requisicaoApi('/api/auth/forgot-password', { method: 'POST', body: JSON.stringify({ email }) });
+      setEmailRecuperacao(email);
+      setCodigoEnviado(true);
+      Alert.alert('Se a conta existir', 'Se o e-mail estiver cadastrado, enviaremos um código de recuperação válido por 15 minutos. Confira também a pasta de spam.');
+    } catch (erro) {
+      Alert.alert('Não foi possível solicitar a recuperação', erro instanceof Error ? erro.message : 'Verifique se a API e o serviço de e-mail estão configurados.');
+    }
+  }
+
+  async function redefinirSenhaRecuperada() {
+    if (!API_CENTRAL_ATIVA) return;
+    if (!emailRecuperacao.trim() || !/^\d{6}$/.test(codigoRecuperacao.trim()) || novaSenhaRecuperacao.length < 8 || novaSenhaRecuperacao !== confirmarSenhaRecuperacao) {
+      Alert.alert('Confira os dados', 'Informe o código de 6 dígitos e uma nova senha com pelo menos 8 caracteres, confirmada corretamente.');
+      return;
+    }
+    try {
+      await requisicaoApi('/api/auth/reset-password', { method: 'POST', body: JSON.stringify({ email: emailRecuperacao.trim().toLowerCase(), codigo: codigoRecuperacao.trim(), novaSenha: novaSenhaRecuperacao }) });
+      setEmailUsuario(emailRecuperacao.trim().toLowerCase());
+      setSenhaUsuario('');
+      setEmailRecuperacao(''); setCodigoRecuperacao(''); setNovaSenhaRecuperacao(''); setConfirmarSenhaRecuperacao(''); setCodigoEnviado(false);
+      navegarPara('login');
+      Alert.alert('Senha redefinida', 'Sua senha foi alterada. Entre com a nova senha.');
+    } catch (erro) {
+      Alert.alert('Não foi possível redefinir a senha', erro instanceof Error ? erro.message : 'O código pode ter expirado ou estar incorreto.');
+    }
+  }
+
+  function limparFormularioContrato() {
+    setContratoFornecedor(''); setContratoNumero(''); setContratoInicio(''); setContratoVencimento('');
+    setContratoObservacoes(''); setContratoEditandoId(null); setMostrarFormularioContrato(false);
+  }
+
+  function iniciarEdicaoContrato(item: Contrato) {
+    setContratoEditandoId(item.id); setContratoFornecedor(item.fornecedor || ''); setContratoNumero(item.numero || '');
+    setContratoInicio(dataApiParaTela(item.data_inicio)); setContratoVencimento(dataApiParaTela(item.data_vencimento));
+    setContratoObservacoes(item.observacoes || ''); setMostrarFormularioContrato(true);
+  }
+
+  async function salvarContrato() {
+    if (!banco || !instituicaoId) return;
+    const fornecedor = contratoFornecedor.trim(), numero = contratoNumero.trim();
+    const inicio = dataTelaParaApi(contratoInicio), vencimentoContrato = dataTelaParaApi(contratoVencimento);
+    if (!fornecedor || !numero || !inicio || !vencimentoContrato) {
+      Alert.alert('Campos obrigatórios', 'Informe fornecedor, número, data de início e data de vencimento. Use DD/MM/AAAA nas datas.');
+      return;
+    }
+    if (vencimentoContrato < inicio) {
+      Alert.alert('Datas inválidas', 'A data de vencimento não pode ser anterior à data de início.');
+      return;
+    }
+    const id = contratoEditandoId || Crypto.randomUUID();
+    const dados = { fornecedor, numero, data_inicio: inicio, data_vencimento: vencimentoContrato, observacoes: contratoObservacoes.trim() };
+    try {
+      if (API_CENTRAL_ATIVA) {
+        const salvo = await requisicaoApi<Contrato>(contratoEditandoId ? `/api/contratos/${id}` : '/api/contratos', {
+          method: contratoEditandoId ? 'PATCH' : 'POST', body: JSON.stringify(dados),
+        });
+        setContratos((atual) => contratoEditandoId ? atual.map((c) => c.id === id ? salvo : c) : [salvo, ...atual]);
+      } else if (contratoEditandoId) {
+        await banco.runAsync('UPDATE contratos SET fornecedor=?, numero=?, data_inicio=?, data_vencimento=?, observacoes=? WHERE id=? AND instituicao_id=?;', fornecedor, numero, inicio, vencimentoContrato, contratoObservacoes.trim(), id, instituicaoId);
+        setContratos((atual) => atual.map((c) => c.id === id ? { id, ...dados } : c));
+      } else {
+        await banco.runAsync('INSERT INTO contratos (id,instituicao_id,fornecedor,numero,data_inicio,data_vencimento,observacoes) VALUES (?,?,?,?,?,?,?);', id, instituicaoId, fornecedor, numero, inicio, vencimentoContrato, contratoObservacoes.trim());
+        setContratos((atual) => [{ id, ...dados }, ...atual]);
+      }
+      if (API_CENTRAL_ATIVA) await guardarCache(`contratos:${instituicaoId}`, contratoEditandoId ? contratos.map((c) => c.id === id ? { id, ...dados } : c) : [{ id, ...dados }, ...contratos]);
+      limparFormularioContrato();
+      Alert.alert('Contrato salvo', 'Os dados do contrato foram salvos.');
+    } catch (erro) {
+      Alert.alert('Não foi possível salvar o contrato', erro instanceof Error ? erro.message : 'Confira o número e as datas.');
+    }
+  }
+
+  function excluirContrato(item: Contrato) {
+    if (!isAdmin) return;
+    Alert.alert('Excluir contrato?', `O contrato ${item.numero} de ${item.fornecedor} será excluído.`, [
+      { text: 'Cancelar', style: 'cancel' },
+      {
+        text: 'Excluir', style: 'destructive', onPress: async () => {
+          try {
+            if (API_CENTRAL_ATIVA) await requisicaoApi(`/api/contratos/${item.id}`, { method: 'DELETE' });
+            else await banco?.runAsync('DELETE FROM contratos WHERE id=? AND instituicao_id=?;', item.id, instituicaoId);
+            setContratos((atual) => atual.filter((c) => c.id !== item.id));
+          } catch (erro) { Alert.alert('Não foi possível excluir', erro instanceof Error ? erro.message : 'O contrato pode estar vinculado a equipamentos.'); }
+        }
+      },
+    ]);
   }
 
   async function compartilharConvite() {
@@ -994,8 +1264,16 @@ export default function TelaInicial() {
     setTipo('Proprio');
     setStatusEquipamento('em_uso');
     setVencimento('');
+    setLocalizacao('');
+    setEmpresaLocadora('');
     setMonitores(['']);
     setEditandoId(null);
+  }
+
+  function iniciarNovoEquipamento(tipoInicial: 'Proprio' | 'Locado' = 'Proprio') {
+    limparFormulario();
+    setTipo(tipoInicial);
+    navegarPara('cadastro');
   }
 
   function iniciarEdicao(item: Equipamento) {
@@ -1097,13 +1375,18 @@ export default function TelaInicial() {
       return;
     }
 
-    if (
-      !hostname.trim() ||
-      !numeroSerieDesktop.trim()
-    ) {
+    if (!hostname.trim() || !numeroSerieDesktop.trim() || !responsavel.trim() || !localizacao.trim()) {
       Alert.alert(
         'Campos obrigatórios',
-        'Informe o hostname e o número de série do desktop.',
+        'Informe o hostname, número de série, responsável e localização do equipamento.',
+      );
+      return;
+    }
+
+    if (tipo === 'Locado' && !empresaLocadora.trim()) {
+      Alert.alert(
+        'Empresa locadora obrigatória',
+        'Informe a empresa responsável pela locação.',
       );
       return;
     }
@@ -1282,7 +1565,13 @@ export default function TelaInicial() {
     return (
       <Pressable
         onPress={acao}
-        style={[estilos.botao, secundario && estilos.botaoSecundario]}
+        accessibilityRole="button"
+        accessibilityLabel={texto}
+        style={({ pressed }) => [
+          estilos.botao,
+          secundario && estilos.botaoSecundario,
+          pressed && estilos.pressionado,
+        ]}
       >
         <Text
           style={[
@@ -1320,12 +1609,12 @@ export default function TelaInicial() {
 
   if (tela === 'login') {
     return (
-      <SafeAreaView style={estilos.loginArea}>
-        <View pointerEvents="none" style={estilos.loginFormaTopo} />
-        <View pointerEvents="none" style={estilos.loginFormaBase} />
+      <SafeAreaView style={[estilos.loginArea, temaEscuro && estilos.areaSeguraEscura]}>
+        <View pointerEvents="none" style={[estilos.loginFormaTopo, temaEscuro && estilos.loginFormaTopoEscura]} />
+        <View pointerEvents="none" style={[estilos.loginFormaBase, temaEscuro && estilos.loginFormaBaseEscura]} />
 
         <ScrollView
-          contentContainerStyle={estilos.loginConteudo}
+          contentContainerStyle={[estilos.loginConteudo, temaEscuro && estilos.conteudoEscuro]}
           keyboardShouldPersistTaps="handled"
         >
           <View style={estilos.loginCabecalho}>
@@ -1334,19 +1623,19 @@ export default function TelaInicial() {
               style={estilos.loginLogo}
               resizeMode="contain"
             />
-            <Text style={estilos.loginTitulo}>TechTag</Text>
-            <Text style={estilos.loginSubtitulo}>
+            <Text style={[estilos.loginTitulo, temaEscuro && estilos.textoClaro]}>TechTag</Text>
+            <Text style={[estilos.loginSubtitulo, temaEscuro && estilos.textoSecundarioEscuro]}>
               Inventário e Gestão de Ativos de TI
             </Text>
           </View>
 
-          <View style={estilos.loginCampo}>
+          <View style={[estilos.loginCampo, temaEscuro && estilos.loginCampoEscuro]}>
             <Image
               source={require('@/assets/images/login/mail.png')}
               style={estilos.loginIcone}
             />
             <TextInput
-              style={estilos.loginInput}
+              style={[estilos.loginInput, temaEscuro && estilos.loginInputEscuro]}
               placeholder="seu@email.com"
               placeholderTextColor="#8A9BB3"
               value={emailUsuario}
@@ -1354,16 +1643,20 @@ export default function TelaInicial() {
               keyboardType="email-address"
               autoCapitalize="none"
               autoCorrect={false}
+              autoComplete="email"
+              textContentType="emailAddress"
+              accessibilityLabel="E-mail"
+              returnKeyType="next"
             />
           </View>
 
-          <View style={estilos.loginCampo}>
+          <View style={[estilos.loginCampo, temaEscuro && estilos.loginCampoEscuro]}>
             <Image
               source={require('@/assets/images/login/lock.png')}
               style={estilos.loginIcone}
             />
             <TextInput
-              style={estilos.loginInput}
+              style={[estilos.loginInput, temaEscuro && estilos.loginInputEscuro]}
               placeholder="Digite sua senha"
               placeholderTextColor="#8A9BB3"
               value={senhaUsuario}
@@ -1371,6 +1664,11 @@ export default function TelaInicial() {
               secureTextEntry={!mostrarSenha}
               autoCapitalize="none"
               autoCorrect={false}
+              autoComplete="current-password"
+              textContentType="password"
+              accessibilityLabel="Senha"
+              returnKeyType="go"
+              onSubmitEditing={() => void entrarUsuario()}
             />
             <Pressable
               onPress={() => setMostrarSenha((atual) => !atual)}
@@ -1393,19 +1691,17 @@ export default function TelaInicial() {
 
           <Pressable
             onPress={() => void entrarUsuario()}
-            style={estilos.loginBotao}
+            accessibilityRole="button"
+            accessibilityLabel="Entrar na conta"
+            style={({ pressed }) => [estilos.loginBotao, pressed && estilos.pressionado]}
           >
             <Text style={estilos.loginBotaoTexto}>Entrar</Text>
           </Pressable>
 
           <Pressable
-            onPress={() =>
-              Alert.alert(
-                'Recuperar senha',
-                'Este recurso estará disponível em uma versão futura.',
-              )
-            }
+            onPress={() => { setEmailRecuperacao(emailUsuario.trim().toLowerCase()); setCodigoEnviado(false); setCodigoRecuperacao(''); navegarPara('recuperarSenha'); }}
             style={estilos.loginEsqueceu}
+            accessibilityRole="button"
           >
             <Text style={estilos.loginLink}>Esqueceu sua senha?</Text>
           </Pressable>
@@ -1425,13 +1721,13 @@ export default function TelaInicial() {
 
   const titulosTela: Record<Tela, string> = {
     inicio: 'TechTag', lista: 'Equipamentos', cadastro: editandoId ? 'Editar equipamento' : 'Novo equipamento',
-    login: 'Entrar', registro: 'Criar conta', leitor: 'Escanear QR Code', detalhes: 'Detalhes do equipamento',
+    login: 'Entrar', registro: 'Criar conta', recuperarSenha: 'Recuperar senha', leitor: 'Escanear QR Code', detalhes: 'Detalhes do equipamento',
     contratos: 'Contratos', responsaveis: 'Responsáveis', historico: 'Histórico do equipamento', perfil: 'Meu perfil', equipe: 'Minha equipe', relatorios: 'Relatórios e exportações',
   };
 
   return (
-    <SafeAreaView style={estilos.areaSegura} edges={['top', 'left', 'right']}>
-      <View style={estilos.topBar}>
+    <SafeAreaView style={[estilos.areaSegura, temaEscuro && estilos.areaSeguraEscura]} edges={['top', 'left', 'right']}>
+      <View style={[estilos.topBar, temaEscuro && estilos.topBarEscura]}>
         {tela !== 'inicio' && (
           <Pressable
             style={estilos.topBarVoltar}
@@ -1449,60 +1745,89 @@ export default function TelaInicial() {
         </View>
       </View>
       <ScrollView
-        contentContainerStyle={estilos.conteudo}
+        contentContainerStyle={[estilos.conteudo, temaEscuro && estilos.conteudoEscuro]}
         keyboardShouldPersistTaps="handled"
       >
+
+
+        {tela === 'recuperarSenha' && (
+          <View style={cartaoTema}>
+            <Text style={tituloTema}>{codigoEnviado ? 'Digite o código recebido' : 'Recuperar acesso'}</Text>
+            <Text style={ajudaTema}>
+              {codigoEnviado
+                ? 'Enviamos um código de 6 dígitos para o e-mail informado. Ele expira em 15 minutos.'
+                : 'Informe o e-mail da sua conta. Se estiver cadastrado, você receberá um código para redefinir sua senha.'}
+            </Text>
+            <Text style={rotuloTema}>E-mail da conta</Text>
+            <TextInput style={campoTema} value={emailRecuperacao} onChangeText={setEmailRecuperacao} placeholder="seu@email.com" keyboardType="email-address" autoCapitalize="none" autoCorrect={false} editable={!codigoEnviado} />
+            {!codigoEnviado ? (
+              botao('Enviar código de recuperação', () => void solicitarRecuperacaoSenha())
+            ) : (
+              <>
+                <Text style={rotuloTema}>Código de 6 dígitos</Text>
+                <TextInput style={campoTema} value={codigoRecuperacao} onChangeText={(v) => setCodigoRecuperacao(v.replace(/\D/g, '').slice(0, 6))} placeholder="000000" keyboardType="number-pad" maxLength={6} />
+                <Text style={rotuloTema}>Nova senha (mínimo 8 caracteres)</Text>
+                <TextInput style={campoTema} value={novaSenhaRecuperacao} onChangeText={setNovaSenhaRecuperacao} placeholder="Crie uma nova senha" secureTextEntry autoCapitalize="none" autoCorrect={false} />
+                <Text style={rotuloTema}>Confirmar nova senha</Text>
+                <TextInput style={campoTema} value={confirmarSenhaRecuperacao} onChangeText={setConfirmarSenhaRecuperacao} placeholder="Digite a nova senha novamente" secureTextEntry autoCapitalize="none" autoCorrect={false} />
+                {botao('Redefinir senha', () => void redefinirSenhaRecuperada())}
+                {botao('Enviar outro código', () => { setCodigoEnviado(false); setCodigoRecuperacao(''); }, true)}
+              </>
+            )}
+            {botao('Voltar para entrar', () => { setCodigoEnviado(false); navegarPara('login'); }, true)}
+          </View>
+        )}
 
         {tela === 'registro' && (
           <>
             <View style={estilos.destaque}>
-              <Text style={estilos.textoDestaque}>Crie sua conta</Text>
-              <Text style={estilos.textoDescricao}>
+              <Text style={[estilos.textoDestaque, temaEscuro && estilos.textoClaro]}>Crie sua conta</Text>
+              <Text style={[estilos.textoDescricao, temaEscuro && estilos.textoClaro]}>
                 Cadastre-se para começar a utilizar o TechTag.
               </Text>
             </View>
 
-            <Text style={estilos.tituloSecao}>Tipo de conta</Text>
+            <Text style={tituloTema}>Tipo de conta</Text>
             <View style={estilos.linha}>
-              <Pressable style={[estilos.opcao, tipoContaCadastro === 'individual' && estilos.opcaoSelecionada]} onPress={() => { setTipoContaCadastro('individual'); setModoEquipeCadastro('criar'); }}>
+              <Pressable accessibilityRole="button" accessibilityState={{ selected: tipoContaCadastro === 'individual' }} style={[estilos.opcao, tipoContaCadastro === 'individual' && estilos.opcaoSelecionada]} onPress={() => { setTipoContaCadastro('individual'); setModoEquipeCadastro('criar'); }}>
                 <Text style={[estilos.textoOpcao, tipoContaCadastro === 'individual' && estilos.textoOpcaoSelecionada]}>Individual</Text>
                 <Text style={[estilos.textoAjuda, tipoContaCadastro === 'individual' && { color: '#FFFFFF', marginBottom: 0 }]}>1 usuário</Text>
               </Pressable>
-              <Pressable style={[estilos.opcao, tipoContaCadastro === 'profissional' && estilos.opcaoSelecionada]} onPress={() => setTipoContaCadastro('profissional')}>
+              <Pressable accessibilityRole="button" accessibilityState={{ selected: tipoContaCadastro === 'profissional' }} style={[estilos.opcao, tipoContaCadastro === 'profissional' && estilos.opcaoSelecionada]} onPress={() => setTipoContaCadastro('profissional')}>
                 <Text style={[estilos.textoOpcao, tipoContaCadastro === 'profissional' && estilos.textoOpcaoSelecionada]}>Profissional</Text>
                 <Text style={[estilos.textoAjuda, tipoContaCadastro === 'profissional' && { color: '#FFFFFF', marginBottom: 0 }]}>Até 4 membros</Text>
               </Pressable>
             </View>
             {tipoContaCadastro === 'profissional' && <>
-              <Text style={estilos.rotulo}>Como deseja participar?</Text>
+              <Text style={rotuloTema}>Como deseja participar?</Text>
               <View style={estilos.linha}>
                 <Pressable style={[estilos.opcao, modoEquipeCadastro === 'criar' && estilos.opcaoSelecionada]} onPress={() => setModoEquipeCadastro('criar')}><Text style={[estilos.textoOpcao, modoEquipeCadastro === 'criar' && estilos.textoOpcaoSelecionada]}>Criar instituição</Text></Pressable>
                 <Pressable style={[estilos.opcao, modoEquipeCadastro === 'convite' && estilos.opcaoSelecionada]} onPress={() => setModoEquipeCadastro('convite')}><Text style={[estilos.textoOpcao, modoEquipeCadastro === 'convite' && estilos.textoOpcaoSelecionada]}>Tenho convite</Text></Pressable>
               </View>
               {modoEquipeCadastro === 'criar' ? <>
-                <Text style={estilos.rotulo}>Nome da instituição *</Text>
-                <TextInput style={estilos.campo} placeholder="Empresa, escola ou órgão" value={nomeInstituicaoCadastro} onChangeText={setNomeInstituicaoCadastro} />
-                <Text style={estilos.textoAjuda}>Você será o administrador e poderá convidar até 3 pessoas.</Text>
+                <Text style={rotuloTema}>Nome da instituição *</Text>
+                <TextInput style={campoTema} placeholder="Empresa, escola ou órgão" value={nomeInstituicaoCadastro} onChangeText={setNomeInstituicaoCadastro} accessibilityLabel="Nome da instituição" />
+                <Text style={ajudaTema}>Você será o administrador e poderá convidar até 3 pessoas.</Text>
               </> : <>
-                <Text style={estilos.rotulo}>Código de convite *</Text>
-                <TextInput style={estilos.campo} placeholder="Ex.: A1B2C3" value={codigoConviteCadastro} onChangeText={(v) => setCodigoConviteCadastro(v.toUpperCase())} autoCapitalize="characters" maxLength={6} />
-                <Text style={estilos.textoAjuda}>Peça o código ao administrador da instituição.</Text>
+                <Text style={rotuloTema}>Código de convite *</Text>
+                <TextInput style={campoTema} placeholder="Ex.: A1B2C3" value={codigoConviteCadastro} onChangeText={(v) => setCodigoConviteCadastro(v.toUpperCase())} autoCapitalize="characters" maxLength={6} accessibilityLabel="Código de convite" />
+                <Text style={ajudaTema}>Peça o código ao administrador da instituição.</Text>
               </>}
             </>}
-            <Text style={estilos.tituloSecao}>Dados do usuário</Text>
+            <Text style={tituloTema}>Dados do usuário</Text>
 
-            <Text style={estilos.rotulo}>Nome completo</Text>
+            <Text style={rotuloTema}>Nome completo</Text>
             <TextInput
-              style={estilos.campo}
+              style={campoTema}
               placeholder="Seu nome"
               value={nomeUsuario}
               onChangeText={setNomeUsuario}
               autoCapitalize="words"
             />
 
-            <Text style={estilos.rotulo}>E-mail</Text>
+            <Text style={rotuloTema}>E-mail</Text>
             <TextInput
-              style={estilos.campo}
+              style={campoTema}
               placeholder="seu@email.com"
               value={emailUsuario}
               onChangeText={setEmailUsuario}
@@ -1511,11 +1836,11 @@ export default function TelaInicial() {
               autoCorrect={false}
             />
 
-            <Text style={estilos.rotulo}>
+            <Text style={rotuloTema}>
               Senha (mínimo 8 caracteres)
             </Text>
             <TextInput
-              style={estilos.campo}
+              style={campoTema}
               placeholder="Crie uma senha"
               value={senhaUsuario}
               onChangeText={setSenhaUsuario}
@@ -1524,9 +1849,9 @@ export default function TelaInicial() {
               autoCorrect={false}
             />
 
-            <Text style={estilos.rotulo}>Confirmar senha</Text>
+            <Text style={rotuloTema}>Confirmar senha</Text>
             <TextInput
-              style={estilos.campo}
+              style={campoTema}
               placeholder="Digite a senha novamente"
               value={confirmarSenha}
               onChangeText={setConfirmarSenha}
@@ -1556,104 +1881,109 @@ export default function TelaInicial() {
         {usuarioLogado && tela === 'inicio' && (
           <>
             <View style={estilos.destaque}>
-              <Text style={estilos.textoDestaque}>
+              <Text style={[estilos.textoDestaque, temaEscuro && estilos.textoClaro]}>
                 Olá, {usuarioLogado}!
               </Text>
-              <Text style={estilos.textoDescricao}>
+              <Text style={[estilos.textoDescricao, temaEscuro && estilos.textoClaro]}>
                 Controle seus computadores, responsáveis, monitores e contratos em um só lugar.
               </Text>
             </View>
-            {API_CENTRAL_ATIVA && <View style={[estilos.cartao, { marginBottom: 14, borderLeftWidth: 4, borderLeftColor: pendenciasSync > 0 ? '#D97706' : '#159947' }]}>
+            {API_CENTRAL_ATIVA && <View style={[cartaoTema, { marginBottom: 14, borderLeftWidth: 4, borderLeftColor: pendenciasSync > 0 ? '#D97706' : '#159947' }]}>
               <Text style={{ fontWeight: '700', color: '#173A60' }}>{sincronizando ? 'Sincronizando alterações…' : pendenciasSync > 0 ? `${pendenciasSync} alteração(ões) aguardando sincronização` : 'Dados locais preparados para uso offline'}</Text>
-              <Text style={estilos.textoAjuda}>O inventário já sincronizado fica disponível neste dispositivo. Alterações offline serão enviadas automaticamente quando a conexão voltar.</Text>
+              <Text style={ajudaTema}>O inventário já sincronizado fica disponível neste dispositivo. Alterações offline serão enviadas automaticamente quando a conexão voltar.</Text>
               <Pressable onPress={() => void sincronizarFila()} style={{ paddingVertical: 8 }}><Text style={estilos.linkAzul}>Sincronizar agora</Text></Pressable>
             </View>}
 
-            <Text style={estilos.tituloSecao}>Visão geral</Text>
+            <Text style={tituloTema}>Visão geral</Text>
             <View style={estilos.resumoGrid}>
-              <View style={[estilos.cartao, estilos.cartaoResumo, estilos.resumoAzulClaro]}>
+              <View style={[cartaoTema, estilos.cartaoResumo, estilos.resumoAzulClaro]}>
                 <Text style={estilos.resumoIcone}>▣</Text>
-                <Text style={estilos.rotulo}>Equipamentos</Text>
-                <Text style={estilos.numero}>{equipamentos.length}</Text>
+                <Text style={rotuloTema}>Equipamentos</Text>
+                <Text style={[estilos.numero, temaEscuro && estilos.textoClaro]}>{equipamentos.length}</Text>
               </View>
-              <View style={[estilos.cartao, estilos.cartaoResumo, estilos.resumoAzulClaro]}>
+              <View style={[cartaoTema, estilos.cartaoResumo, estilos.resumoAzulClaro]}>
                 <Text style={estilos.resumoIcone}>▣</Text>
-                <Text style={estilos.rotulo}>Locados</Text>
-                <Text style={estilos.numero}>{equipamentos.filter((item) => item.tipo === 'Locado').length}</Text>
+                <Text style={rotuloTema}>Locados</Text>
+                <Text style={[estilos.numero, temaEscuro && estilos.textoClaro]}>{equipamentos.filter((item) => item.tipo === 'Locado').length}</Text>
               </View>
-              <View style={[estilos.cartao, estilos.cartaoResumo, estilos.resumoAlerta]}>
+              <View style={[cartaoTema, estilos.cartaoResumo, estilos.resumoAlerta]}>
                 <Text style={estilos.resumoIcone}>⚠</Text>
-                <Text style={estilos.rotulo}>Vencimentos próximos</Text>
+                <Text style={rotuloTema}>Vencimentos próximos</Text>
                 <Text style={[estilos.numero, { color: '#B96B08' }]}>{equipamentos.filter((item) => item.tipo === 'Locado' && vencimentoStatus(item.vencimento) !== 'Vigente').length}</Text>
               </View>
-              <View style={[estilos.cartao, estilos.cartaoResumo, estilos.resumoAzulClaro]}>
+              <View style={[cartaoTema, estilos.cartaoResumo, estilos.resumoAzulClaro]}>
                 <Text style={estilos.resumoIcone}>♙</Text>
-                <Text style={estilos.rotulo}>Sem responsável</Text>
-                <Text style={estilos.numero}>{equipamentos.filter((item) => !item.responsavel.trim()).length}</Text>
+                <Text style={rotuloTema}>Sem responsável</Text>
+                <Text style={[estilos.numero, temaEscuro && estilos.textoClaro]}>{equipamentos.filter((item) => !item.responsavel.trim()).length}</Text>
               </View>
             </View>
             <View style={estilos.secaoLinha}>
-              <Text style={[estilos.tituloSecao, { marginBottom: 10 }]}>Vencimentos próximos</Text>
+              <Text style={[estilos.tituloSecao, temaEscuro && estilos.textoClaro, { marginBottom: 10 }]}>Vencimentos próximos</Text>
               <Pressable onPress={() => navegarPara('contratos')}><Text style={estilos.linkAzul}>Ver todos</Text></Pressable>
             </View>
             {equipamentos.filter((item) => item.tipo === 'Locado').slice(0, 3).map((item) => (
-              <Pressable key={`vence-${item.id}`} style={estilos.vencimentoCard} onPress={() => { setEquipamentoSelecionado(item); navegarPara('detalhes'); }}>
+              <Pressable key={`vence-${item.id}`} style={[estilos.vencimentoCard, temaEscuro && estilos.vencimentoCardEscuro]} onPress={() => { setEquipamentoSelecionado(item); navegarPara('detalhes'); }}>
                 <View style={estilos.vencimentoIcone}><Text style={{ color: '#0968C7', fontSize: 17 }}>▣</Text></View>
-                <View style={{ flex: 1 }}><Text style={estilos.tituloEquipamento}>{item.hostname}</Text><Text style={estilos.textoAjuda}>{item.responsavel || 'Sem responsável'} · {item.vencimento || 'Sem vencimento'}</Text></View>
+                <View style={{ flex: 1 }}><Text style={[estilos.tituloEquipamento, temaEscuro && estilos.textoClaro]}>{item.hostname}</Text><Text style={ajudaTema}>{item.responsavel || 'Sem responsável'} · {item.vencimento || 'Sem vencimento'}</Text></View>
                 <View style={[estilos.statusPill, vencimentoStatus(item.vencimento) === 'Vencido' ? estilos.statusVencido : vencimentoStatus(item.vencimento) === 'Atenção' ? estilos.statusAtencao : estilos.statusVigente]}><Text style={estilos.statusPillTexto}>{vencimentoStatus(item.vencimento)}</Text></View>
               </Pressable>
             ))}
-            {equipamentos.filter((item) => item.tipo === 'Locado').length === 0 && <Text style={estilos.textoAjuda}>Nenhum equipamento locado cadastrado ainda.</Text>}
+            {equipamentos.filter((item) => item.tipo === 'Locado').length === 0 && <Text style={ajudaTema}>Nenhum equipamento locado cadastrado ainda.</Text>}
 
           </>
         )}
 
         {usuarioLogado && tela === 'cadastro' && (
           <>
-            <Text style={estilos.tituloSecao}>
+            <Text style={tituloTema}>
               {editandoId ? 'Editar equipamento' : 'Novo equipamento'}
             </Text>
-            <Text style={estilos.textoAjuda}>
+            <Text style={ajudaTema}>
               Os campos com * são obrigatórios.
             </Text>
 
-            <Text style={estilos.rotulo}>
+            <Text style={rotuloTema}>
               Hostname do computador *
             </Text>
             <TextInput
-              style={estilos.campo}
+              style={campoTema}
               placeholder="Ex.: PC-FINANCEIRO-01"
               autoCapitalize="characters"
               value={hostname}
               onChangeText={setHostname}
+              accessibilityLabel="Hostname do computador, obrigatório"
             />
 
-            <Text style={estilos.rotulo}>
+            <Text style={rotuloTema}>
               Número de série do desktop *
             </Text>
             <TextInput
-              style={estilos.campo}
+              style={campoTema}
               placeholder="Ex.: SN-DESKTOP-001"
               autoCapitalize="characters"
               value={numeroSerieDesktop}
               onChangeText={setNumeroSerieDesktop}
+              accessibilityLabel="Número de série do desktop, obrigatório"
             />
 
-            <Text style={estilos.rotulo}>Responsável *</Text>
+            <Text style={rotuloTema}>Responsável *</Text>
             <TextInput
-              style={estilos.campo}
+              style={campoTema}
               placeholder="Nome do responsável"
               value={responsavel}
               onChangeText={setResponsavel}
+              accessibilityLabel="Responsável pelo equipamento, obrigatório"
             />
 
-            <Text style={estilos.rotulo}>
+            <Text style={rotuloTema}>
               Tipo de propriedade *
             </Text>
 
             <View style={estilos.linha}>
               <Pressable
                 onPress={() => setTipo('Proprio')}
+                accessibilityRole="button"
+                accessibilityState={{ selected: tipo === 'Proprio' }}
                 style={[
                   estilos.opcao,
                   tipo === 'Proprio' && estilos.opcaoSelecionada,
@@ -1671,6 +2001,8 @@ export default function TelaInicial() {
 
               <Pressable
                 onPress={() => setTipo('Locado')}
+                accessibilityRole="button"
+                accessibilityState={{ selected: tipo === 'Locado' }}
                 style={[
                   estilos.opcao,
                   tipo === 'Locado' && estilos.opcaoSelecionada,
@@ -1686,44 +2018,38 @@ export default function TelaInicial() {
                 </Text>
               </Pressable>
             </View>
-            <Text style={estilos.rotulo}>Localização do equipamento *</Text>
+            <Text style={rotuloTema}>Localização do equipamento *</Text>
             <TextInput
-              style={estilos.campo}
+              style={campoTema}
               placeholder="Ex.: Laboratório de informática"
               value={localizacao}
               onChangeText={setLocalizacao}
+              accessibilityLabel="Localização do equipamento, obrigatória"
             />
 
             {tipo === 'Locado' && (
               <>
-                <Text style={estilos.rotulo}>Empresa locadora *</Text>
+                <Text style={rotuloTema}>Empresa locadora *</Text>
                 <TextInput
-                  style={estilos.campo}
+                  style={campoTema}
                   placeholder="Nome da empresa responsável"
                   value={empresaLocadora}
                   onChangeText={setEmpresaLocadora}
-                />
-
-                <Text style={estilos.rotulo}>Vencimento do contrato *</Text>
-                <TextInput
-                  style={estilos.campo}
-                  placeholder="Ex.: 31/12/2027"
-                  value={vencimento}
-                  onChangeText={setVencimento}
+                  accessibilityLabel="Empresa locadora, obrigatória"
                 />
               </>
             )}
-            <Text style={estilos.rotulo}>Situação do equipamento *</Text>
+            <Text style={rotuloTema}>Situação do equipamento *</Text>
             <View style={estilos.linha}>
               {([{ v: 'em_uso', label: 'Em uso' }, { v: 'estoque', label: 'Estoque' }, { v: 'manutencao', label: 'Manutenção' }] as const).map((opcao) => (
-                <Pressable key={opcao.v} onPress={() => setStatusEquipamento(opcao.v)} style={[estilos.opcao, statusEquipamento === opcao.v && estilos.opcaoSelecionada]}>
+                <Pressable key={opcao.v} onPress={() => setStatusEquipamento(opcao.v)} accessibilityRole="button" accessibilityState={{ selected: statusEquipamento === opcao.v }} style={[estilos.opcao, statusEquipamento === opcao.v && estilos.opcaoSelecionada]}>
                   <Text style={[estilos.textoOpcao, statusEquipamento === opcao.v && estilos.textoOpcaoSelecionada]}>{opcao.label}</Text>
                 </Pressable>
               ))}
             </View>
 
-            <Text style={estilos.tituloSecao}>Monitores</Text>
-            <Text style={estilos.textoAjuda}>
+            <Text style={tituloTema}>Monitores</Text>
+            <Text style={ajudaTema}>
               Informe o número de série de cada monitor. Esse preenchimento é opcional.
             </Text>
 
@@ -1761,16 +2087,17 @@ export default function TelaInicial() {
 
             {tipo === 'Locado' && (
               <>
-                <Text style={estilos.rotulo}>
+                <Text style={rotuloTema}>
                   Vencimento do contrato *
                 </Text>
                 <TextInput
-                  style={estilos.campo}
+                  style={campoTema}
                   placeholder="DD/MM/AAAA"
                   keyboardType="numbers-and-punctuation"
                   value={vencimento}
                   onChangeText={setVencimento}
                   maxLength={10}
+                  accessibilityLabel="Vencimento do contrato, obrigatório, no formato dia mês ano"
                 />
               </>
             )}
@@ -1796,15 +2123,15 @@ export default function TelaInicial() {
           <>
             <View style={estilos.qrIntro}>
               <View style={estilos.qrIconeGrande}><Text style={estilos.qrIconeGrandeTexto}>⌗</Text></View>
-              <Text style={estilos.tituloSecao}>Escanear equipamento</Text>
-              <Text style={[estilos.textoAjuda, estilos.qrAjuda]}>
+              <Text style={tituloTema}>Escanear equipamento</Text>
+              <Text style={[estilos.textoAjuda, temaEscuro && estilos.textoSecundarioEscuro, estilos.qrAjuda]}>
                 Enquadre o QR Code dentro da área indicada. A leitura acontece automaticamente.
               </Text>
             </View>
             {!permissaoCamera?.granted ? (
-              <View style={estilos.qrPermissaoCard}>
-                <Text style={estilos.qrPermissaoTitulo}>Precisamos da sua câmera</Text>
-                <Text style={estilos.textoAjuda}>
+              <View style={[estilos.qrPermissaoCard, temaEscuro && estilos.qrCardEscuro]}>
+                <Text style={[estilos.qrPermissaoTitulo, temaEscuro && estilos.qrTituloEscuro]}>Precisamos da sua câmera</Text>
+                <Text style={ajudaTema}>
                   A câmera é usada somente para ler as etiquetas dos equipamentos.
                 </Text>
                 {botao('Permitir acesso à câmera', () => void solicitarPermissaoCamera())}
@@ -1818,7 +2145,7 @@ export default function TelaInicial() {
                 )}
               </View>
             ) : (
-              <View style={estilos.qrCameraCard}>
+              <View style={[estilos.qrCameraCard, temaEscuro && estilos.qrCardEscuro]}>
                 <View style={estilos.qrCameraMoldura}>
                   <CameraView
                     style={estilos.qrCamera}
@@ -1861,26 +2188,26 @@ export default function TelaInicial() {
 
         {usuarioLogado && tela === 'detalhes' && equipamentoSelecionado && (
           <>
-            <Text style={estilos.tituloSecao}>{equipamentoSelecionado.hostname}</Text>
+            <Text style={tituloTema}>{equipamentoSelecionado.hostname}</Text>
             <View style={estilos.badgesLinha}>
               <View style={[estilos.statusPill, equipamentoSelecionado.tipo === 'Locado' ? estilos.statusAtencao : estilos.statusVigente]}><Text style={estilos.statusPillTexto}>{equipamentoSelecionado.tipo === 'Locado' ? 'Locado' : 'Próprio'}</Text></View>
               <View style={[estilos.statusPill, equipamentoSelecionado.status === 'manutencao' ? estilos.statusVencido : equipamentoSelecionado.status === 'estoque' ? estilos.statusAtencao : estilos.statusVigente]}><Text style={estilos.statusPillTexto}>{equipamentoSelecionado.status === 'manutencao' ? 'Manutenção' : equipamentoSelecionado.status === 'estoque' ? 'Estoque' : 'Em uso'}</Text></View>
             </View>
-            <View style={estilos.tabsDetalhe}>
+            <View style={[estilos.tabsDetalhe, temaEscuro && estilos.tabsDetalheEscuro]}>
               <View style={estilos.tabDetalheAtiva}><Text style={estilos.tabDetalheTextoAtivo}>Informações</Text></View>
               <Pressable style={estilos.tabDetalhe} onPress={() => navegarPara('contratos')}><Text style={estilos.tabDetalheTexto}>Contrato</Text></Pressable>
               <Pressable style={estilos.tabDetalhe} onPress={() => navegarPara('historico')}><Text style={estilos.tabDetalheTexto}>Histórico</Text></Pressable>
             </View>
-            <View style={[estilos.cartao, { alignItems: 'center' }]}>
+            <View style={[cartaoTema, { alignItems: 'center' }]}>
               <QRCode value={`TECHTAG:${equipamentoSelecionado.id}`} size={190} getRef={(ref: any) => { qrRef.current = ref; }} />
               <Text style={[estilos.textoAjuda, { marginTop: 12 }]}>Etiqueta QR Code do equipamento</Text>
             </View>
-            <View style={estilos.cartao}>
-              <Text style={estilos.rotulo}>Série: {equipamentoSelecionado.numeroSerieDesktop}</Text>
-              <Text style={estilos.rotulo}>Responsável: {equipamentoSelecionado.responsavel || 'Não definido'}</Text>
-              <Text style={estilos.rotulo}>Propriedade: {equipamentoSelecionado.tipo === 'Proprio' ? 'Próprio' : 'Locado'}</Text>
-              {equipamentoSelecionado.tipo === 'Locado' && <Text style={estilos.rotulo}>Vencimento: {equipamentoSelecionado.vencimento}</Text>}
-              <Text style={estilos.rotulo}>Monitores: {equipamentoSelecionado.monitores.join(', ') || 'Nenhum'}</Text>
+            <View style={cartaoTema}>
+              <Text style={rotuloTema}>Série: {equipamentoSelecionado.numeroSerieDesktop}</Text>
+              <Text style={rotuloTema}>Responsável: {equipamentoSelecionado.responsavel || 'Não definido'}</Text>
+              <Text style={rotuloTema}>Propriedade: {equipamentoSelecionado.tipo === 'Proprio' ? 'Próprio' : 'Locado'}</Text>
+              {equipamentoSelecionado.tipo === 'Locado' && <Text style={rotuloTema}>Vencimento: {equipamentoSelecionado.vencimento}</Text>}
+              <Text style={rotuloTema}>Monitores: {equipamentoSelecionado.monitores.join(', ') || 'Nenhum'}</Text>
             </View>
             {botao('Exportar etiqueta para impressão (PDF)', () => void exportarEtiqueta())}
             <Text style={[estilos.textoAjuda, { textAlign: 'center', marginBottom: 10 }]}>Gera uma etiqueta compacta de 90 × 55 mm para imprimir e colar no equipamento.</Text>
@@ -1894,15 +2221,15 @@ export default function TelaInicial() {
         {usuarioLogado && tela === 'relatorios' && (
           <>
             <View style={estilos.destaque}>
-              <Text style={estilos.textoDestaque}>Relatórios do inventário</Text>
-              <Text style={estilos.textoDescricao}>Exporte dados organizados para Excel ou CSV e compartilhe com a gestão.</Text>
+              <Text style={[estilos.textoDestaque, temaEscuro && estilos.textoClaro]}>Relatórios do inventário</Text>
+              <Text style={[estilos.textoDescricao, temaEscuro && estilos.textoClaro]}>Exporte dados organizados para Excel ou CSV e compartilhe com a gestão.</Text>
             </View>
-            <View style={estilos.cartao}>
-              <Text style={estilos.tituloEquipamento}>Relatório completo · Excel</Text>
-              <Text style={estilos.textoAjuda}>Um único arquivo .xlsx com abas de resumo, inventário, contratos, responsáveis e histórico.</Text>
+            <View style={cartaoTema}>
+              <Text style={[estilos.tituloEquipamento, temaEscuro && estilos.textoClaro]}>Relatório completo · Excel</Text>
+              <Text style={ajudaTema}>Um único arquivo .xlsx com abas de resumo, inventário, contratos, responsáveis e histórico.</Text>
               {botao(exportandoRelatorio ? 'Gerando arquivo…' : 'Exportar planilha completa (.xlsx)', () => void exportarRelatorio('xlsx'))}
             </View>
-            <Text style={estilos.tituloSecao}>Exportar por categoria · CSV</Text>
+            <Text style={tituloTema}>Exportar por categoria · CSV</Text>
             {([
               ['Inventário', 'Equipamentos, patrimônio, marca, modelo, status e responsável.'],
               ['Contratos', 'Fornecedores, número e datas de vigência.'],
@@ -1910,261 +2237,399 @@ export default function TelaInicial() {
               ['Histórico', 'Ocorrências, atividades, datas e autores.'],
               ['Resumo', 'Indicadores gerais do inventário.'],
             ] as const).map(([nome, descricao]) => (
-              <View key={nome} style={estilos.cartao}>
-                <Text style={estilos.tituloEquipamento}>{nome}</Text>
-                <Text style={estilos.textoAjuda}>{descricao}</Text>
+              <View key={nome} style={cartaoTema}>
+                <Text style={[estilos.tituloEquipamento, temaEscuro && estilos.textoClaro]}>{nome}</Text>
+                <Text style={ajudaTema}>{descricao}</Text>
                 <Pressable disabled={exportandoRelatorio} style={[estilos.botaoAcao, { alignSelf: 'flex-start', marginTop: 10, opacity: exportandoRelatorio ? 0.5 : 1 }]} onPress={() => void exportarRelatorio('csv', nome)}>
                   <Text style={estilos.textoAcao}>Exportar CSV</Text>
                 </Pressable>
               </View>
             ))}
-            <View style={[estilos.cartao, { backgroundColor: '#FFF8E8' }]}>
-              <Text style={estilos.rotulo}>Observação sobre esta versão</Text>
-              <Text style={estilos.textoAjuda}>Os relatórios consultam a fonte ativa do TechTag. Com EXPO_PUBLIC_API_URL configurada, os arquivos são gerados a partir dos dados do PostgreSQL central; sem essa configuração, a versão de desenvolvimento usa o SQLite local.</Text>
+            <View style={[cartaoTema, { backgroundColor: '#FFF8E8' }]}>
+              <Text style={rotuloTema}>Observação sobre esta versão</Text>
+              <Text style={ajudaTema}>Os relatórios consultam a fonte ativa do TechTag. Com EXPO_PUBLIC_API_URL configurada, os arquivos são gerados a partir dos dados do PostgreSQL central; sem essa configuração, a versão de desenvolvimento usa o SQLite local.</Text>
             </View>
           </>
         )}
 
         {usuarioLogado && tela === 'contratos' && (() => {
           const locados = equipamentos.filter((item) => item.tipo === 'Locado');
-          const vencidos = locados.filter((item) => vencimentoStatus(item.vencimento) === 'Vencido');
-          const atencao = locados.filter((item) => vencimentoStatus(item.vencimento) === 'Atenção');
+          const vencidos = contratos.filter((item) => vencimentoStatus(dataApiParaTela(item.data_vencimento)) === 'Vencido');
+          const atencao = contratos.filter((item) => vencimentoStatus(dataApiParaTela(item.data_vencimento)) === 'Atenção');
           return (
             <>
-              <Text style={estilos.tituloSecao}>Contratos e locações</Text>
-              <Text style={estilos.textoAjuda}>Acompanhe os equipamentos locados, responsáveis e datas de vencimento em um só lugar.</Text>
+              <View style={estilos.contratosCabecalho}>
+                <Text style={tituloTema}>Contratos e locações</Text>
+                <Text style={ajudaTema}>Gerencie a vigência dos contratos e consulte os equipamentos alugados em áreas separadas.</Text>
+              </View>
               <View style={estilos.contratosResumoLinha}>
                 <View style={[estilos.contratoResumoCard, { backgroundColor: '#EAF3FF' }]}>
-                  <Text style={estilos.contratoResumoIcone}>▤</Text><Text style={estilos.contratoResumoNumero}>{locados.length}</Text><Text style={estilos.contratoResumoLegenda}>Locações</Text>
+                  <Text style={estilos.contratoResumoNumero}>{contratos.length}</Text><Text style={estilos.contratoResumoLegenda}>Contratos</Text>
                 </View>
                 <View style={[estilos.contratoResumoCard, { backgroundColor: '#FFF0F0' }]}>
-                  <Text style={[estilos.contratoResumoIcone, { color: '#C62828' }]}>!</Text><Text style={[estilos.contratoResumoNumero, { color: '#C62828' }]}>{vencidos.length}</Text><Text style={estilos.contratoResumoLegenda}>Vencidos</Text>
+                  <Text style={[estilos.contratoResumoNumero, { color: '#C62828' }]}>{vencidos.length}</Text><Text style={estilos.contratoResumoLegenda}>Vencidos</Text>
                 </View>
                 <View style={[estilos.contratoResumoCard, { backgroundColor: '#FFF7E5' }]}>
-                  <Text style={[estilos.contratoResumoIcone, { color: '#A66A00' }]}>◷</Text><Text style={[estilos.contratoResumoNumero, { color: '#A66A00' }]}>{atencao.length}</Text><Text style={estilos.contratoResumoLegenda}>Verificar</Text>
+                  <Text style={[estilos.contratoResumoNumero, { color: '#A66A00' }]}>{atencao.length}</Text><Text style={estilos.contratoResumoLegenda}>Vencem em 30 dias</Text>
                 </View>
               </View>
-              <View style={estilos.secaoLinha}>
-                <Text style={[estilos.tituloSecao, { fontSize: 17, marginTop: 12, marginBottom: 10 }]}>Equipamentos locados</Text>
-                <Text style={estilos.rotulo}>{locados.length} registro(s)</Text>
+              <View style={[estilos.contratosAbas, temaEscuro && estilos.contratosAbasEscuro]}>
+                <Pressable onPress={() => setAbaContratos('contratos')} style={[estilos.contratoAba, abaContratos === 'contratos' && estilos.contratoAbaAtiva]}>
+                  <Text style={[estilos.contratoAbaTexto, abaContratos === 'contratos' && estilos.contratoAbaTextoAtiva]}>Contratos ({contratos.length})</Text>
+                </Pressable>
+                <Pressable onPress={() => setAbaContratos('locacoes')} style={[estilos.contratoAba, abaContratos === 'locacoes' && estilos.contratoAbaAtiva]}>
+                  <Text style={[estilos.contratoAbaTexto, abaContratos === 'locacoes' && estilos.contratoAbaTextoAtiva]}>Equipamentos locados ({locados.length})</Text>
+                </Pressable>
               </View>
-              {locados.length === 0 ? (
-                <View style={estilos.contratosVazio}>
-                  <Text style={estilos.contratosVazioIcone}>▤</Text>
-                  <Text style={estilos.tituloEquipamento}>Nenhuma locação encontrada</Text>
-                  <Text style={[estilos.textoAjuda, { textAlign: 'center', marginBottom: 0 }]}>Quando cadastrar um equipamento como locado, ele aparecerá aqui com o responsável e a data de vencimento.</Text>
-                  <Pressable style={estilos.botao} onPress={() => { setTipo('Locado'); setEditandoId(null); setHostname(''); setNumeroSerieDesktop(''); setResponsavel(''); setStatusEquipamento('em_uso'); setVencimento(''); setMonitores(['']); navegarPara('cadastro'); }}><Text style={estilos.textoBotao}>＋ Cadastrar equipamento locado</Text></Pressable>
-                </View>
-              ) : locados.map((item) => {
-                const status = vencimentoStatus(item.vencimento);
-                const cor = status === 'Vencido' ? '#C62828' : status === 'Atenção' ? '#A66A00' : '#16804A';
-                return (
-                  <Pressable key={item.id} style={estilos.contratoCard} onPress={() => { setEquipamentoSelecionado(item); navegarPara('detalhes'); }} accessibilityRole="button" accessibilityLabel={`Abrir locação ${item.hostname}`}>
-                    <View style={estilos.contratoCardTopo}>
-                      <View style={estilos.contratoIcone}><Text style={estilos.contratoIconeTexto}>▤</Text></View>
-                      <View style={{ flex: 1 }}><Text style={estilos.tituloEquipamento}>{item.hostname}</Text><Text style={estilos.contratoSubtitulo}>Equipamento locado</Text></View>
-                      <View style={[estilos.contratoStatus, { backgroundColor: status === 'Vencido' ? '#FFE4E4' : status === 'Atenção' ? '#FFF0CC' : '#DDF7E8' }]}><Text style={[estilos.contratoStatusTexto, { color: cor }]}>{status}</Text></View>
+
+              {abaContratos === 'contratos' ? (
+                <>
+                  {!mostrarFormularioContrato ? (
+                    <Pressable style={estilos.botao} onPress={() => { limparFormularioContrato(); setMostrarFormularioContrato(true); }}>
+                      <Text style={estilos.textoBotao}>＋ Novo contrato</Text>
+                    </Pressable>
+                  ) : (
+                    <View style={cartaoTema}>
+                      <Text style={tituloTema}>{contratoEditandoId ? 'Editar contrato' : 'Cadastrar contrato'}</Text>
+                      <Text style={rotuloTema}>Fornecedor *</Text>
+                      <TextInput style={campoTema} value={contratoFornecedor} onChangeText={setContratoFornecedor} placeholder="Nome da empresa fornecedora" />
+                      <Text style={rotuloTema}>Número do contrato *</Text>
+                      <TextInput style={campoTema} value={contratoNumero} onChangeText={setContratoNumero} placeholder="Ex.: CT-2026-001" autoCapitalize="characters" />
+                      <Text style={rotuloTema}>Data de início * (DD/MM/AAAA)</Text>
+                      <TextInput style={campoTema} value={contratoInicio} onChangeText={setContratoInicio} placeholder="01/01/2026" keyboardType="numbers-and-punctuation" />
+                      <Text style={rotuloTema}>Data de vencimento * (DD/MM/AAAA)</Text>
+                      <TextInput style={campoTema} value={contratoVencimento} onChangeText={setContratoVencimento} placeholder="31/12/2026" keyboardType="numbers-and-punctuation" />
+                      <Text style={rotuloTema}>Observações</Text>
+                      <TextInput style={[campoTema, estilos.contratoObservacoesCampo]} value={contratoObservacoes} onChangeText={setContratoObservacoes} placeholder="Serviços, equipamentos cobertos, condições..." multiline textAlignVertical="top" />
+                      {botao(contratoEditandoId ? 'Salvar alterações' : 'Cadastrar contrato', () => void salvarContrato())}
+                      {botao('Cancelar', limparFormularioContrato, true)}
                     </View>
-                    <View style={estilos.separador} />
-                    <View style={estilos.contratoInfoLinha}><Text style={estilos.contratoInfoRotulo}>Responsável</Text><Text style={estilos.contratoInfoValor}>{item.responsavel || 'Não definido'}</Text></View>
-                    <View style={estilos.contratoInfoLinha}><Text style={estilos.contratoInfoRotulo}>Vencimento</Text><Text style={estilos.contratoInfoValor}>{item.vencimento || 'Não informado'}</Text></View>
-                    <Text style={estilos.contratoAbrir}>Ver equipamento  ›</Text>
-                  </Pressable>
-                );
-              })}
+                  )}
+                  {contratos.length === 0 ? (
+                    <View style={[estilos.contratosVazio, temaEscuro && estilos.contratosVazioEscuro]}>
+                      <Text style={estilos.contratosVazioIcone}>▤</Text>
+                      <Text style={[estilos.tituloEquipamento, temaEscuro && estilos.textoClaro]}>Nenhum contrato cadastrado</Text>
+                      <Text style={[estilos.textoAjuda, { textAlign: 'center' }]}>Cadastre os contratos com fornecedor, número e vigência. Eles ficarão organizados aqui.</Text>
+                    </View>
+                  ) : contratos.map((item) => {
+                    const status = vencimentoStatus(dataApiParaTela(item.data_vencimento));
+                    const cor = status === 'Vencido' ? '#C62828' : status === 'Atenção' ? '#A66A00' : '#16804A';
+                    const fundo = status === 'Vencido' ? '#FFE4E4' : status === 'Atenção' ? '#FFF0CC' : '#DDF7E8';
+                    return (
+                      <View
+                        key={item.id}
+                        style={[
+                          estilos.contratoCard,
+                          temaEscuro && {
+                            backgroundColor: '#1B2736',
+                            borderColor: '#344356',
+                          },
+                        ]}
+                      >
+                        <View style={estilos.contratoCardTopo}>
+                          <View style={estilos.contratoIcone}><Text style={estilos.contratoIconeTexto}>▤</Text></View>
+                          <View style={{ flex: 1, minWidth: 0 }}>
+                            <Text style={[estilos.tituloEquipamento, temaEscuro && estilos.textoClaro]}>{item.fornecedor}</Text>
+                            <Text style={estilos.contratoSubtitulo}>Contrato nº {item.numero}</Text>
+                          </View>
+
+                          <View style={[estilos.contratoStatus, { backgroundColor: fundo }]}><Text style={[estilos.contratoStatusTexto, { color: cor }]}>{status}</Text></View>
+
+                        </View>
+                        <View style={estilos.separador} />
+                        <View style={estilos.contratoInfoLinha}><Text style={[estilos.contratoInfoRotulo, temaEscuro && estilos.textoClaro]}>Início</Text><Text style={[estilos.contratoInfoValor, temaEscuro && estilos.contratoInfoValorEscuro]}>{dataApiParaTela(item.data_inicio) || '—'}</Text></View>
+                        <View style={estilos.contratoInfoLinha}><Text style={[estilos.contratoInfoRotulo, temaEscuro && estilos.textoClaro]}>Vencimento</Text><Text style={[estilos.contratoInfoValor, temaEscuro && estilos.contratoInfoValorEscuro]}>{dataApiParaTela(item.data_vencimento) || '—'}</Text></View>
+                        {!!item.observacoes && <Text style={[estilos.contratoObservacoes, temaEscuro && estilos.contratoObservacoesEscuro]}>{item.observacoes}</Text>}
+                        <View style={estilos.contratoAcoes}>
+                          <Pressable style={estilos.contratoAcaoBotao} onPress={() => iniciarEdicaoContrato(item)}><Text style={estilos.contratoAcaoTexto}>Editar</Text></Pressable>
+                          {isAdmin && <Pressable style={[estilos.contratoAcaoBotao, estilos.contratoAcaoExcluir]} onPress={() => excluirContrato(item)}><Text style={[estilos.contratoAcaoTexto, { color: '#B42318' }]}>Excluir</Text></Pressable>}
+                        </View>
+                      </View>
+                    );
+                  })}
+                </>
+              ) : (
+                <>
+                  <Text style={ajudaTema}>Equipamentos marcados como “Locado” no inventário. Para associar um contrato específico, confira o número e o fornecedor no cadastro do equipamento.</Text>
+                  {locados.length === 0 ? (
+                    <View style={estilos.contratosVazio}>
+                      <Text style={estilos.contratosVazioIcone}>▣</Text>
+                      <Text style={[estilos.tituloEquipamento, temaEscuro && estilos.textoClaro]}>Nenhum equipamento locado</Text>
+                      <Text style={[estilos.textoAjuda, { textAlign: 'center' }]}>Cadastre um ativo e marque o tipo como “Locado” para acompanhar seu vencimento.</Text>
+                      <Pressable accessibilityRole="button" style={estilos.botao} onPress={() => iniciarNovoEquipamento('Locado')}><Text style={estilos.textoBotao}>＋ Cadastrar equipamento locado</Text></Pressable>
+                    </View>
+                  ) : locados.map((item) => {
+                    const status = vencimentoStatus(item.vencimento);
+                    const cor = status === 'Vencido' ? '#C62828' : status === 'Atenção' ? '#A66A00' : '#16804A';
+                    const fundo = status === 'Vencido' ? '#FFE4E4' : status === 'Atenção' ? '#FFF0CC' : '#DDF7E8';
+                    return (
+                      <Pressable key={item.id} style={estilos.contratoCard} onPress={() => { setEquipamentoSelecionado(item); navegarPara('detalhes'); }} accessibilityRole="button" accessibilityLabel={`Abrir locação ${item.hostname}`}>
+                        <View style={estilos.contratoCardTopo}>
+                          <View style={estilos.contratoIcone}><Text style={estilos.contratoIconeTexto}>▣</Text></View>
+                          <View style={{ flex: 1, minWidth: 0 }}><Text style={[estilos.tituloEquipamento, temaEscuro && estilos.textoClaro]}>{item.hostname}</Text><Text style={estilos.contratoSubtitulo}>{item.empresaLocadora || 'Empresa locadora não informada'}</Text></View>
+
+                          <View style={[estilos.contratoStatus, { backgroundColor: fundo }]}><Text style={[estilos.contratoStatusTexto, { color: cor }]}>{status}</Text></View>
+
+                        </View>
+                        <View style={estilos.separador} />
+                        <View style={estilos.contratoInfoLinha}><Text style={[estilos.contratoInfoRotulo, temaEscuro && estilos.textoClaro]}>Responsável</Text><Text style={[estilos.contratoInfoValor, temaEscuro && estilos.textoClaro]}>{item.responsavel || 'Não definido'}</Text></View>
+                        <View style={estilos.contratoInfoLinha}><Text style={[estilos.contratoInfoRotulo, temaEscuro && estilos.textoClaro]}>Localização</Text><Text style={[estilos.contratoInfoValor, temaEscuro && estilos.textoClaro]}>{item.localizacao || 'Não informada'}</Text></View>
+                        <View style={estilos.contratoInfoLinha}><Text style={[estilos.contratoInfoRotulo, temaEscuro && estilos.textoClaro]}>Vencimento informado no ativo</Text><Text style={[estilos.contratoInfoValor, temaEscuro && estilos.textoClaro]}>{item.vencimento || 'Não informado'}</Text></View>
+                        <Text style={estilos.contratoAbrir}>Ver equipamento  ›</Text>
+                      </Pressable>
+                    );
+                  })}
+                </>
+              )}
             </>
           );
         })()}
 
         {usuarioLogado && tela === 'responsaveis' && (
           <>
-            <Text style={estilos.tituloSecao}>Responsáveis</Text>
+            <Text style={tituloTema}>Responsáveis</Text>
             {[...new Set(equipamentos.map((item) => item.responsavel.trim()).filter(Boolean))].sort().map((nome) => (
-              <View key={nome} style={estilos.cartao}><Text style={estilos.tituloEquipamento}>{nome}</Text><Text style={estilos.rotulo}>Equipamentos sob responsabilidade: {equipamentos.filter((item) => item.responsavel.trim() === nome).length}</Text>{equipamentos.filter((item) => item.responsavel.trim() === nome).map((item) => <Text key={item.id} style={estilos.textoAjuda}>• {item.hostname}</Text>)}</View>
+              <View key={nome} style={cartaoTema}><Text style={[estilos.tituloEquipamento, temaEscuro && estilos.textoClaro]}>{nome}</Text><Text style={rotuloTema}>Equipamentos sob responsabilidade: {equipamentos.filter((item) => item.responsavel.trim() === nome).length}</Text>{equipamentos.filter((item) => item.responsavel.trim() === nome).map((item) => <Text key={item.id} style={ajudaTema}>• {item.hostname}</Text>)}</View>
             ))}
           </>
         )}
 
         {usuarioLogado && tela === 'historico' && (
           <>
-            <Text style={estilos.tituloSecao}>Histórico e ocorrências</Text>
-            {equipamentoSelecionado && <View style={estilos.cartao}>
-              <Text style={estilos.rotulo}>Equipamento selecionado: {equipamentoSelecionado.hostname}</Text>
-              <Text style={estilos.rotulo}>Título *</Text><TextInput style={estilos.campo} placeholder="Ex.: Limpeza preventiva" value={tituloEvento} onChangeText={setTituloEvento} />
-              <Text style={estilos.rotulo}>Descrição</Text><TextInput style={[estilos.campo, { minHeight: 90 }]} multiline placeholder="Descreva o serviço realizado" value={descricaoEvento} onChangeText={setDescricaoEvento} />
+            <Text style={tituloTema}>Histórico e ocorrências</Text>
+            {equipamentoSelecionado && <View style={cartaoTema}>
+              <Text style={rotuloTema}>Equipamento selecionado: {equipamentoSelecionado.hostname}</Text>
+              <Text style={rotuloTema}>Título *</Text><TextInput style={campoTema} placeholder="Ex.: Limpeza preventiva" value={tituloEvento} onChangeText={setTituloEvento} />
+              <Text style={rotuloTema}>Descrição</Text><TextInput style={[campoTema, { minHeight: 90 }]} multiline placeholder="Descreva o serviço realizado" value={descricaoEvento} onChangeText={setDescricaoEvento} />
               {botao('Salvar ocorrência', () => void salvarOcorrencia())}
             </View>}
-            {eventos.filter((evento) => !equipamentoSelecionado || evento.equipamento_id === equipamentoSelecionado.id).map((evento) => <View key={evento.id} style={estilos.cartao}>
-              <Text style={estilos.tituloEquipamento}>{evento.titulo}</Text><Text style={estilos.rotulo}>{evento.hostname} • {evento.tipo}</Text><Text style={estilos.rotulo}>{evento.descricao}</Text><Text style={estilos.textoAjuda}>{new Date(evento.criado_em).toLocaleString('pt-BR')} — {evento.autor}</Text>
+            {eventos.filter((evento) => !equipamentoSelecionado || evento.equipamento_id === equipamentoSelecionado.id).map((evento) => <View key={evento.id} style={cartaoTema}>
+              <Text style={[estilos.tituloEquipamento, temaEscuro && estilos.textoClaro]}>{evento.titulo}</Text><Text style={rotuloTema}>{evento.hostname} • {evento.tipo}</Text><Text style={rotuloTema}>{evento.descricao}</Text><Text style={ajudaTema}>{new Date(evento.criado_em).toLocaleString('pt-BR')} — {evento.autor}</Text>
             </View>)}
-            {!eventos.length && <Text style={estilos.textoAjuda}>Ainda não há atividades registradas.</Text>}
+            {!eventos.length && <Text style={ajudaTema}>Ainda não há atividades registradas.</Text>}
           </>
         )}
 
         {usuarioLogado && tela === 'equipe' && tipoInstituicaoAtual === 'profissional' && (
           <>
-            <View style={estilos.destaque}>
-              <Text style={estilos.textoDestaque}>{nomeInstituicaoAtual}</Text>
-              <Text style={estilos.textoDescricao}>Inventário compartilhado • {membrosEquipe.length}/4 membros</Text>
+            <View style={[estilos.destaque, temaEscuro && estilos.destaqueEscuro]}>
+              <Text style={[estilos.textoDestaque, temaEscuro && estilos.textoClaro]}>{nomeInstituicaoAtual}</Text>
+              <Text style={[estilos.textoDescricao, temaEscuro && estilos.textoClaro]}>Inventário compartilhado • {membrosEquipe.length}/4 membros</Text>
               <View style={[estilos.statusEquipe, { backgroundColor: '#E4F4EA' }]}><Text style={{ color: '#176B3A', fontWeight: '700' }}>Seu perfil: {isAdmin ? 'Administrador' : 'Membro'}</Text></View>
             </View>
-            <Text style={estilos.tituloSecao}>Membros da instituição</Text>
+            <Text style={tituloTema}>Membros da instituição</Text>
             {membrosEquipe.map((membro) => (
-              <View key={membro.id} style={[estilos.cartao, estilos.membroLinha]}>
+              <View key={membro.id} style={[cartaoTema, estilos.membroLinha]}>
                 <View style={estilos.menuAvatar}><Text style={estilos.menuAvatarTexto}>{membro.nome.trim().charAt(0).toUpperCase()}</Text></View>
-                <View style={{ flex: 1 }}><Text style={estilos.tituloEquipamento}>{membro.nome}</Text><Text style={estilos.textoAjuda}>{membro.email}</Text><Text style={estilos.badgePapel}>{membro.papel === 'admin' ? 'Administrador' : 'Membro'}</Text></View>
+                <View style={{ flex: 1 }}><Text style={[estilos.tituloEquipamento, temaEscuro && estilos.textoClaro]}>{membro.nome}</Text><Text style={ajudaTema}>{membro.email}</Text><Text style={estilos.badgePapel}>{membro.papel === 'admin' ? 'Administrador' : 'Membro'}</Text></View>
                 {isAdmin && membro.papel !== 'admin' && <Pressable style={estilos.botaoAcao} onPress={() => removerMembro(membro)}><Text style={[estilos.textoAcao, { color: '#B42318' }]}>Remover</Text></Pressable>}
               </View>
             ))}
-            {isAdmin && <View style={estilos.cartao}>
-              <Text style={estilos.tituloSecao}>Código de convite</Text>
-              <Text style={estilos.textoAjuda}>Compartilhe com as pessoas que devem acessar o inventário desta instituição. O limite é de 4 contas no total.</Text>
+            {isAdmin && <View style={cartaoTema}>
+              <Text style={tituloTema}>Código de convite</Text>
+              <Text style={ajudaTema}>Compartilhe com as pessoas que devem acessar o inventário desta instituição. O limite é de 4 contas no total.</Text>
               <Text style={estilos.codigoConvite}>{(awaitCodigoConviteAtual || '------')}</Text>
               {botao('Compartilhar convite', () => void compartilharConvite())}
-              {membrosEquipe.length >= 4 && <Text style={estilos.textoAjuda}>Equipe completa: remova um membro antes de convidar outra pessoa.</Text>}
+              {membrosEquipe.length >= 4 && <Text style={ajudaTema}>Equipe completa: remova um membro antes de convidar outra pessoa.</Text>}
             </View>}
-            <View style={estilos.cartao}><Text style={estilos.tituloEquipamento}>Permissões da equipe</Text><Text style={estilos.rotulo}>• Administrador: gerencia membros e pode excluir registros.</Text><Text style={estilos.rotulo}>• Membro: consulta e cria/edita registros e ocorrências, mas não exclui registros nem gerencia membros.</Text></View>
+            <View style={cartaoTema}><Text style={[estilos.tituloEquipamento, temaEscuro && estilos.textoClaro]}>Permissões da equipe</Text><Text style={rotuloTema}>• Administrador: gerencia membros e pode excluir registros.</Text><Text style={rotuloTema}>• Membro: consulta e cria/edita registros e ocorrências, mas não exclui registros nem gerencia membros.</Text></View>
             {!isAdmin && botao('Sair da equipe', () => sairDaEquipe(), true)}
           </>
         )}
 
         {usuarioLogado && tela === 'perfil' && (
           <>
-            <View style={estilos.perfilCabecalho}>
-              <View style={estilos.perfilAvatar}><Text style={estilos.perfilAvatarTexto}>{(usuarioLogado || 'U').trim().charAt(0).toUpperCase()}</Text></View>
-              <Text style={estilos.perfilNome}>{usuarioLogado}</Text>
-              <Text style={estilos.perfilSubtitulo}>Perfil do usuário</Text>
+            <View style={[estilos.perfilCabecalhoLinha, cartaoTema]}>
+              <Pressable onPress={() => void selecionarFotoPerfil()} accessibilityRole="button" accessibilityLabel="Alterar foto do perfil" style={estilos.perfilAvatarBotao}>
+                {fotoPerfil ? <Image source={{ uri: fotoPerfil }} style={estilos.perfilAvatarImagem} /> : <View style={estilos.perfilAvatar}><Text style={estilos.perfilAvatarTexto}>{(usuarioLogado || 'U').trim().charAt(0).toUpperCase()}</Text></View>}
+              </Pressable>
+              <View style={estilos.perfilCabecalhoDados}>
+                <Text numberOfLines={2} style={[estilos.perfilNome, temaEscuro && estilos.textoClaro]}>{usuarioLogado}</Text>
+                <Text style={[estilos.perfilSubtitulo, temaEscuro && estilos.textoSecundarioEscuro]}>Perfil do usuário</Text>
+                <View style={estilos.perfilBotoesFoto}>
+                  <Pressable onPress={() => void selecionarFotoPerfil()} accessibilityRole="button" style={estilos.perfilBotaoFoto}><Text style={estilos.perfilBotaoFotoTexto}>Alterar foto</Text></Pressable>
+                  {!!fotoPerfil && <Pressable onPress={() => void removerFotoPerfil()} accessibilityRole="button" style={[estilos.perfilBotaoFoto, estilos.perfilBotaoFotoSecundario]}><Text style={[estilos.perfilBotaoFotoTexto, estilos.perfilBotaoFotoTextoRemover]}>Remover</Text></Pressable>}
+                </View>
+              </View>
             </View>
-            <View style={estilos.cartao}>
-              <Text style={estilos.tituloSecao}>Dados pessoais</Text>
-              <Text style={estilos.rotulo}>Nome completo</Text>
-              <TextInput style={estilos.campo} value={nomePerfil} onChangeText={setNomePerfil} placeholder="Seu nome" autoCapitalize="words" />
-              <Text style={estilos.rotulo}>E-mail</Text>
-              <TextInput style={estilos.campo} value={emailPerfil} onChangeText={setEmailPerfil} placeholder="seu@email.com" keyboardType="email-address" autoCapitalize="none" />
+            <View style={cartaoTema}>
+              <Text style={tituloTema}>Dados pessoais</Text>
+              <Text style={rotuloTema}>Nome completo</Text>
+              <TextInput style={campoTema} value={nomePerfil} onChangeText={setNomePerfil} placeholder="Seu nome" autoCapitalize="words" />
+              <Text style={rotuloTema}>E-mail</Text>
+              <TextInput style={campoTema} value={emailPerfil} onChangeText={setEmailPerfil} placeholder="seu@email.com" keyboardType="email-address" autoCapitalize="none" />
               {botao('Salvar alterações', () => void salvarPerfil())}
             </View>
-            <View style={estilos.cartao}>
-              <Text style={estilos.tituloEquipamento}>Espaço de trabalho</Text>
-              <Text style={estilos.rotulo}>{nomeInstituicaoAtual}</Text>
-              <Text style={estilos.textoAjuda}>{tipoInstituicaoAtual === 'profissional' ? `Conta profissional • ${isAdmin ? 'Administrador' : 'Membro'} • ${membrosEquipe.length}/4 membros` : 'Conta individual'}</Text>
+
+            <View style={cartaoTema}>
+              <Text style={tituloTema}>Segurança da conta</Text>
+              <Text style={ajudaTema}>Use sua senha atual para definir uma nova. A senha deve ter pelo menos 8 caracteres.</Text>
+              <Text style={rotuloTema}>Senha atual</Text>
+              <TextInput style={campoTema} value={senhaAtual} onChangeText={setSenhaAtual} placeholder="Digite a senha atual" secureTextEntry autoCapitalize="none" autoCorrect={false} />
+              <Text style={rotuloTema}>Nova senha</Text>
+              <TextInput style={campoTema} value={novaSenha} onChangeText={setNovaSenha} placeholder="Mínimo de 8 caracteres" secureTextEntry autoCapitalize="none" autoCorrect={false} />
+              <Text style={rotuloTema}>Confirmar nova senha</Text>
+              <TextInput style={campoTema} value={confirmarNovaSenha} onChangeText={setConfirmarNovaSenha} placeholder="Repita a nova senha" secureTextEntry autoCapitalize="none" autoCorrect={false} />
+              {botao('Alterar senha', () => void alterarSenhaUsuario())}
+            </View>
+            <View style={cartaoTema}>
+              <Text style={tituloTema}>Aparência</Text>
+              <Text style={ajudaTema}>Escolha o tema do TechTag. Sua preferência fica salva neste dispositivo.</Text>
+              <View style={estilos.temaLinha}>
+                <View style={estilos.temaTextoGrupo}>
+                  <Text style={[estilos.tituloEquipamento, temaEscuro && estilos.textoClaro]}>Tema escuro</Text>
+                  <Text style={ajudaTema}>{temaEscuro ? 'Ativado — interface com tons escuros.' : 'Desativado — interface clara.'}</Text>
+                </View>
+                <Pressable
+                  accessibilityRole="switch"
+                  accessibilityState={{ checked: temaEscuro }}
+                  accessibilityLabel="Ativar tema escuro"
+                  onPress={() => void alternarTemaEscuro(!temaEscuro)}
+                  style={[estilos.temaAlternador, temaEscuro && estilos.temaAlternadorAtivo]}
+                >
+                  <View style={[estilos.temaAlternadorPonto, temaEscuro && estilos.temaAlternadorPontoAtivo]} />
+                </Pressable>
+              </View>
+            </View>
+            <View style={cartaoTema}>
+              <Text style={[estilos.tituloEquipamento, temaEscuro && estilos.textoClaro]}>Espaço de trabalho</Text>
+              <Text style={rotuloTema}>{nomeInstituicaoAtual}</Text>
+              <Text style={ajudaTema}>{tipoInstituicaoAtual === 'profissional' ? `Conta profissional • ${isAdmin ? 'Administrador' : 'Membro'} • ${membrosEquipe.length}/4 membros` : 'Conta individual'}</Text>
               {tipoInstituicaoAtual === 'profissional' && botao('Gerenciar equipe', () => navegarPara('equipe'), true)}
             </View>
-            <View style={estilos.cartao}>
-              <Text style={estilos.tituloEquipamento}>Seu inventário</Text>
-              <Text style={estilos.textoAjuda}>Esta versão armazena os dados localmente neste dispositivo. A sincronização em nuvem ainda não está disponível.</Text>
-              <View style={estilos.perfilMetricas}><View><Text style={estilos.perfilNumero}>{equipamentos.length}</Text><Text style={estilos.textoAjuda}>Ativos</Text></View><View><Text style={estilos.perfilNumero}>{equipamentos.filter(x => x.tipo === 'Locado').length}</Text><Text style={estilos.textoAjuda}>Locados</Text></View><View><Text style={estilos.perfilNumero}>{eventos.length}</Text><Text style={estilos.textoAjuda}>Registros</Text></View></View>
+            <View style={cartaoTema}>
+              <Text style={[estilos.tituloEquipamento, temaEscuro && estilos.textoClaro]}>Seu inventário</Text>
+              <Text style={ajudaTema}>Esta versão armazena os dados localmente neste dispositivo. A sincronização em nuvem ainda não está disponível.</Text>
+              <View style={estilos.perfilMetricas}><View><Text style={[estilos.perfilNumero, temaEscuro && estilos.textoClaro]}>{equipamentos.length}</Text><Text style={ajudaTema}>Ativos</Text></View><View><Text style={[estilos.perfilNumero, temaEscuro && estilos.textoClaro]}>{equipamentos.filter(x => x.tipo === 'Locado').length}</Text><Text style={ajudaTema}>Locados</Text></View><View><Text style={[estilos.perfilNumero, temaEscuro && estilos.textoClaro]}>{eventos.length}</Text><Text style={ajudaTema}>Registros</Text></View></View>
             </View>
           </>
         )}
 
         {usuarioLogado && tela === 'lista' && (
           <>
-            <Text style={estilos.tituloSecao}>Inventário</Text>
-            <TextInput style={estilos.campo} placeholder="⌕  Buscar por hostname, patrimônio ou responsável" value={busca} onChangeText={setBusca} />
+            <Text style={tituloTema}>Inventário</Text>
+            <TextInput
+              style={campoTema}
+              placeholder="Buscar por hostname, série ou responsável"
+              value={busca}
+              onChangeText={setBusca}
+              accessibilityLabel="Buscar equipamentos por hostname, série ou responsável"
+              returnKeyType="search"
+            />
             <View style={estilos.filtrosLinha}>
               {(['Todos', 'Próprios', 'Locados'] as const).map((filtro) => (
-                <Pressable key={filtro} onPress={() => setFiltroEquipamentos(filtro)} style={[estilos.filtroChip, filtroEquipamentos === filtro && estilos.filtroChipAtivo]}>
+                <Pressable
+                  key={filtro}
+                  onPress={() => setFiltroEquipamentos(filtro)}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: filtroEquipamentos === filtro }}
+                  accessibilityLabel={`Filtrar equipamentos: ${filtro}`}
+                  style={({ pressed }) => [
+                    estilos.filtroChip,
+                    temaEscuro && estilos.filtroChipEscuro,
+                    filtroEquipamentos === filtro && estilos.filtroChipAtivo,
+                    pressed && estilos.pressionado
+                  ]}
+                >
                   <Text style={[estilos.filtroChipTexto, filtroEquipamentos === filtro && estilos.filtroChipTextoAtivo]}>{filtro}{filtro === 'Todos' ? ` (${equipamentos.length})` : ` (${equipamentos.filter((item) => filtro === 'Próprios' ? item.tipo === 'Proprio' : item.tipo === 'Locado').length})`}</Text>
                 </Pressable>
               ))}
             </View>
 
+            <Text style={estilos.resultadoBusca}>
+              {equipamentosFiltrados.length} de {equipamentos.length} {equipamentos.length === 1 ? 'equipamento encontrado' : 'equipamentos encontrados'}
+            </Text>
+
             {equipamentosFiltrados.length === 0 ? (
-              <View style={estilos.cartao}>
-                <Text style={estilos.rotulo}>
-                  Nenhum equipamento cadastrado ainda.
+              <View style={[cartaoTema, estilos.estadoVazio]}>
+                <Text style={estilos.estadoVazioIcone}>⌕</Text>
+                <Text style={[estilos.tituloEquipamento, temaEscuro && estilos.textoClaro]}>
+                  {equipamentos.length ? 'Nenhum resultado encontrado' : 'Seu inventário está vazio'}
                 </Text>
+                <Text style={[estilos.textoAjuda, estilos.estadoVazioTexto]}>
+                  {equipamentos.length
+                    ? 'Tente outra busca ou remova os filtros para ver outros equipamentos.'
+                    : 'Cadastre o primeiro equipamento para começar a organizar seus ativos.'}
+                </Text>
+                {equipamentos.length > 0 && (busca || filtroEquipamentos !== 'Todos') && (
+                  <Pressable
+                    onPress={() => { setBusca(''); setFiltroEquipamentos('Todos'); }}
+                    accessibilityRole="button"
+                    style={({ pressed }) => [estilos.botaoAcao, estilos.estadoVazioAcao, pressed && estilos.pressionado]}
+                  >
+                    <Text style={estilos.textoAcao}>Limpar busca e filtros</Text>
+                  </Pressable>
+                )}
               </View>
             ) : (
               equipamentosFiltrados.map((item) => (
-                <Pressable key={item.id} style={estilos.cartao} onPress={() => { setEquipamentoSelecionado(item); navegarPara('detalhes'); }}>
-                  <Text style={estilos.tituloEquipamento}>
-                    {item.hostname}
-                  </Text>
-
-                  <Text style={estilos.rotulo}>
-                    Série do desktop: {item.numeroSerieDesktop}
-                  </Text>
-
-                  <Text style={estilos.rotulo}>
-                    Responsável: {item.responsavel}
-                  </Text>
-
-                  <Text style={estilos.rotulo}>Propriedade: {item.tipo === 'Proprio' ? 'Próprio' : 'Locado'}</Text>
-                  <Text style={estilos.rotulo}>Situação: {item.status === 'manutencao' ? 'Manutenção' : item.status === 'estoque' ? 'Estoque' : 'Em uso'}</Text>
-
-                  {item.tipo === 'Locado' && (
-                    <Text style={estilos.rotulo}>
-                      Contrato vence em: {item.vencimento}
-                    </Text>
-                  )}
-
-                  <View style={estilos.separador} />
-
-                  <Text style={estilos.rotulo}>
-                    Monitores cadastrados: {item.monitores.length}
-                  </Text>
-
-                  {item.monitores.length === 0 ? (
-                    <Text style={estilos.textoAjuda}>
-                      Nenhum monitor informado.
-                    </Text>
-                  ) : (
-                    item.monitores.map((numeroSerie, indice) => (
-                      <Text
-                        key={`${item.id}-monitor-${indice}`}
-                        style={estilos.rotulo}
-                      >
-                        Monitor {indice + 1}: {numeroSerie}
-                      </Text>
-                    ))
-                  )}
-
-                  <View style={{ alignItems: 'center', marginVertical: 12 }}>
-                    <QRCode value={`TECHTAG:${item.id}`} size={100} />
-                    <Text style={estilos.textoAjuda}>QR Code • toque para detalhes</Text>
-                  </View>
-                  <View style={estilos.separador} />
-
-                  <View style={estilos.linhaAcoes}>
+                <View key={item.id} style={[cartaoTema, estilos.itemInventario]}>
+                  <Pressable
+                    onPress={() => { setEquipamentoSelecionado(item); navegarPara('detalhes'); }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Abrir detalhes de ${item.hostname}`}
+                    accessibilityHint="Exibe informações completas e o QR Code do equipamento"
+                    style={({ pressed }) => [estilos.itemInventarioAbrir, pressed && estilos.pressionado]}
+                  >
+                    <View style={estilos.itemInventarioTopo}>
+                      <View style={estilos.itemInventarioIcone}><Text style={estilos.itemInventarioIconeTexto}>▣</Text></View>
+                      <View style={estilos.itemInventarioDados}>
+                        <Text style={[estilos.tituloEquipamento, temaEscuro && estilos.textoClaro]}>{item.hostname}</Text>
+                        <Text style={estilos.itemInventarioMeta}>Série: {item.numeroSerieDesktop}</Text>
+                      </View>
+                      <View style={[estilos.statusPill, item.status === 'manutencao' ? estilos.statusManutencao : item.status === 'estoque' ? estilos.statusEstoque : estilos.statusEmUso]}>
+                        <Text style={estilos.statusPillTexto}>{item.status === 'manutencao' ? 'Manutenção' : item.status === 'estoque' ? 'Estoque' : 'Em uso'}</Text>
+                      </View>
+                    </View>
+                    <Text style={estilos.itemInventarioResponsavel}>{item.responsavel}</Text>
+                    <View style={estilos.itemInventarioRodape}>
+                      <Text style={estilos.itemInventarioTipo}>{item.tipo === 'Proprio' ? 'Ativo próprio' : 'Ativo locado'}</Text>
+                      <Text style={estilos.itemInventarioDetalhe}>Ver detalhes  ›</Text>
+                    </View>
+                  </Pressable>
+                  <View style={estilos.itemInventarioAcoes}>
                     <Pressable
                       onPress={() => iniciarEdicao(item)}
-                      style={estilos.botaoAcao}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Editar ${item.hostname}`}
+                      style={({ pressed }) => [estilos.itemInventarioAcao, !isAdmin && estilos.itemInventarioAcaoUnica, pressed && estilos.pressionado]}
                     >
                       <Text style={estilos.textoAcao}>Editar</Text>
                     </Pressable>
 
                     {isAdmin && <Pressable
                       onPress={() => excluirEquipamento(item)}
-                      style={estilos.botaoAcao}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Excluir ${item.hostname}`}
+                      style={({ pressed }) => [estilos.itemInventarioAcao, estilos.itemInventarioAcaoPerigo, pressed && estilos.pressionado]}
                     >
-                      <Text style={estilos.textoAcao}>Excluir</Text>
+                      <Text style={[estilos.textoAcao, estilos.textoAcaoPerigo]}>Excluir</Text>
                     </Pressable>}
                   </View>
-                </Pressable>
+                </View>
               ))
             )}
 
-            {botao('+ Novo equipamento', () => navegarPara('cadastro'))}
+            {botao('+ Novo equipamento', () => iniciarNovoEquipamento())}
           </>
         )}
       </ScrollView>
       <Modal visible={menuAberto} transparent animationType="fade" onRequestClose={() => setMenuAberto(false)}>
         <View style={estilos.menuOverlay}>
           <Pressable style={estilos.menuFundo} onPress={() => setMenuAberto(false)} accessibilityLabel="Fechar menu" />
-          <View style={estilos.menuPainel}>
+          <View style={[estilos.menuPainel, temaEscuro && estilos.cartaoEscuro]}>
             <View style={estilos.menuTopo}>
-              <View style={estilos.menuAvatar}><Text style={estilos.menuAvatarTexto}>{(usuarioLogado || 'U').trim().charAt(0).toUpperCase()}</Text></View>
-              <View style={{ flex: 1 }}><Text style={estilos.menuNome}>{usuarioLogado || 'Usuário'}</Text><Text style={estilos.menuEmail}>{emailLogado || 'Conta local'}</Text></View>
-              <Pressable onPress={() => setMenuAberto(false)} hitSlop={10}><Text style={estilos.menuFechar}>×</Text></Pressable>
+              {fotoPerfil ? <Image source={{ uri: fotoPerfil }} style={estilos.menuAvatarImagem} /> : <View style={estilos.menuAvatar}><Text style={estilos.menuAvatarTexto}>{(usuarioLogado || 'U').trim().charAt(0).toUpperCase()}</Text></View>}
+              <View style={{ flex: 1 }}><Text style={[estilos.menuNome, temaEscuro && estilos.textoClaro]}>{usuarioLogado || 'Usuário'}</Text><Text style={[estilos.menuEmail, temaEscuro && estilos.textoClaro]}>{emailLogado || 'Conta local'}</Text></View>
+              <Pressable onPress={() => setMenuAberto(false)} hitSlop={10}><Text style={[estilos.menuFechar, temaEscuro && estilos.textoClaro]}>×</Text></Pressable>
             </View>
-            <Text style={estilos.menuGrupo}>ESPAÇO DE TRABALHO</Text>
-            {menuItem('◷', 'Histórico e ocorrências', () => { setMenuAberto(false); navegarPara('historico'); })}
-            {menuItem('⇩', 'Relatórios e exportações', () => { setMenuAberto(false); navegarPara('relatorios'); })}
-            {menuItem('♙', 'Responsáveis', () => { setMenuAberto(false); navegarPara('responsaveis'); })}
+            <Text style={[estilos.menuGrupo, temaEscuro && estilos.textoClaro]}>ESPAÇO DE TRABALHO</Text>
+            {menuItem('◷', 'Histórico e ocorrências', () => { setMenuAberto(false); navegarPara('historico'); }, false, temaEscuro)}
+            {menuItem('⇩', 'Relatórios e exportações', () => { setMenuAberto(false); navegarPara('relatorios'); }, false, temaEscuro)}
+            {menuItem('♙', 'Responsáveis', () => { setMenuAberto(false); navegarPara('responsaveis'); }, false, temaEscuro)}
             {tipoInstituicaoAtual === 'profissional' && menuItem('♧', 'Minha equipe', () => { setMenuAberto(false); navegarPara('equipe'); })}
             <View style={estilos.menuDivisor} />
-            <Text style={estilos.menuGrupo}>CONTA</Text>
+            <Text style={[estilos.menuGrupo, temaEscuro && estilos.textoClaro]}>CONTA</Text>
             {menuItem('◎', 'Meu perfil', () => { setMenuAberto(false); navegarPara('perfil'); })}
             {menuItem('↪', 'Sair da conta', () => Alert.alert('Sair da conta?', 'Você poderá entrar novamente com seu e-mail e senha.', [{ text: 'Cancelar', style: 'cancel' }, { text: 'Sair', style: 'destructive', onPress: () => { setMenuAberto(false); sairUsuario(); } }]), true)}
             <Text style={estilos.menuVersao}>TechTag · Inventário de ativos de TI</Text>
@@ -2172,10 +2637,26 @@ export default function TelaInicial() {
         </View>
       </Modal>
       {usuarioLogado && tela !== 'registro' && (
-        <View style={estilos.bottomBar}>
+        <View
+          style={[
+            estilos.bottomBar,
+            temaEscuro && {
+              backgroundColor: '#111C2B',
+              borderTopColor: '#344356',
+            },
+          ]}
+        >
           <Pressable style={estilos.bottomItem} onPress={() => navegarPara('inicio')} accessibilityRole="button" accessibilityLabel="Início">
-            <Text style={[estilos.bottomIcone, tela === 'inicio' && estilos.bottomAtivo]}>⌂</Text>
-            <Text style={[estilos.bottomLegenda, tela === 'inicio' && estilos.bottomAtivo]}>Início</Text>
+            <Text style={[
+              estilos.bottomIcone,
+              temaEscuro && { color: '#B7C3D2' },
+              tela === 'inicio' && estilos.bottomAtivo,
+            ]}>⌂</Text>
+            <Text style={[
+              estilos.bottomLegenda,
+              temaEscuro && { color: '#B7C3D2' },
+              tela === 'inicio' && estilos.bottomAtivo,
+            ]}>Início</Text>
           </Pressable>
           <Pressable style={estilos.bottomItem} onPress={() => navegarPara('lista')} accessibilityRole="button" accessibilityLabel="Equipamentos">
             <Text style={[estilos.bottomIcone, tela === 'lista' && estilos.bottomAtivo]}>▦</Text>
@@ -2199,19 +2680,84 @@ export default function TelaInicial() {
   );
 }
 
-function menuItem(icone: string, titulo: string, onPress: () => void, perigo = false) {
-  return <Pressable key={titulo} accessibilityRole="button" onPress={() => { /* fechamento controlado pelo estado do menu no componente */ onPress(); }} style={estilos.menuItem}><Text style={[estilos.menuItemIcone, perigo && { color: '#B42318' }]}>{icone}</Text><Text style={[estilos.menuItemTexto, perigo && { color: '#B42318' }]}>{titulo}</Text><Text style={estilos.menuSeta}>›</Text></Pressable>;
+
+function menuItem(
+  icone: string,
+  titulo: string,
+  onPress: () => void,
+  perigo = false,
+  temaEscuro = false,
+) {
+  return (
+    <Pressable
+      key={titulo}
+      accessibilityRole="button"
+      onPress={onPress}
+      style={estilos.menuItem}
+    >
+      <Text
+        style={[
+          estilos.menuItemIcone,
+          perigo && { color: '#B42318' },
+        ]}
+      >
+        {icone}
+      </Text>
+
+      <Text
+        style={[
+          estilos.menuItemTexto,
+          perigo && { color: '#B42318' },
+        ]}
+      >
+        {titulo}
+      </Text>
+
+      <Text
+        style={[
+          estilos.menuSeta,
+          temaEscuro && estilos.textoClaro,
+        ]}
+      >
+        ›
+      </Text>
+    </Pressable>
+  );
 }
 
 function vencimentoStatus(data: string): 'Vigente' | 'Atenção' | 'Vencido' {
   const match = data.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+
   if (!match) return 'Atenção';
-  const vencimento = new Date(Number(match[3]), Number(match[2]) - 1, Number(match[1]));
+
+  const dia = Number(match[1]);
+  const mes = Number(match[2]);
+  const ano = Number(match[3]);
+
+  const vencimento = new Date(ano, mes - 1, dia);
+
+  // Verifica se a data realmente existe.
+  if (
+    vencimento.getFullYear() !== ano ||
+    vencimento.getMonth() !== mes - 1 ||
+    vencimento.getDate() !== dia
+  ) {
+    return 'Atenção';
+  }
+
   vencimento.setHours(23, 59, 59, 999);
-  const hoje = new Date(); hoje.setHours(0, 0, 0, 0);
-  const dias = Math.ceil((vencimento.getTime() - hoje.getTime()) / 86400000);
+
+  const hoje = new Date();
+  hoje.setHours(0, 0, 0, 0);
+
+  const dias = Math.ceil(
+    (vencimento.getTime() - hoje.getTime()) / 86400000
+  );
+
   if (dias < 0) return 'Vencido';
   if (dias <= 30) return 'Atenção';
+
   return 'Vigente';
 }
+
 

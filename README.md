@@ -184,3 +184,11 @@ Para verificar os tipos antes de executar:
 ```bash
 npm run typecheck
 ```
+
+
+## Conta, perfil e contratos
+
+- O perfil permite selecionar/remover uma foto, editar nome/e-mail e alterar a senha com confirmação da senha atual.
+- A recuperação de senha usa código temporário enviado por e-mail pela API central. É necessário configurar `RESEND_API_KEY` e `EMAIL_FROM` no `.env` do servidor.
+- A área Contratos foi separada em abas para contratos cadastrados e equipamentos locados, com resumo de vencimentos e ações de edição/exclusão.
+- Para instalar a dependência de seleção de foto no ambiente local, execute `npx expo install expo-image-picker` na raiz do aplicativo e depois `npm install` para sincronizar o lockfile.

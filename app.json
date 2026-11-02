@@ -32,6 +32,12 @@
         {
           "cameraPermission": "O TechTag precisa acessar a câmera para ler QR Codes dos equipamentos."
         }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "O TechTag precisa acessar suas fotos para definir a imagem do perfil."
+        }
       ]
     ],
     "experiments": {

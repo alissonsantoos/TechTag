@@ -58,3 +58,13 @@ Crie um `.env` neste diretório contendo `POSTGRES_PASSWORD` com uma senha forte
 ### Idempotência do modo offline
 
 As criações em `/api/equipamentos`, `/api/historico`, `/api/contratos` e `/api/responsaveis` aceitam um `id` UUID enviado pelo cliente. Repetir a mesma criação com o mesmo ID dentro da mesma instituição retorna o registro já existente em vez de duplicá-lo.
+
+
+## Recuperação de senha por e-mail
+
+A API implementa alteração de senha autenticada e recuperação por código de 6 dígitos, com validade de 15 minutos. Para enviar os códigos, configure no arquivo `.env` do servidor:
+
+- `RESEND_API_KEY`: chave da conta Resend.
+- `EMAIL_FROM`: remetente verificado no Resend, por exemplo `TechTag <noreply@seudominio.com>`.
+
+Use valores reais somente no `.env` do servidor, nunca no GitHub. Sem essas configurações, o aplicativo informa que a recuperação por e-mail ainda não está habilitada. A tabela `recuperacao_senhas` é criada automaticamente quando a API inicia e também está descrita em `sql/schema.postgresql.sql`.

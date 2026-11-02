@@ -4,7 +4,7 @@ import 'dotenv/config';
 import express from 'express';
 import helmet from 'helmet';
 import jwt from 'jsonwebtoken';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { z } from 'zod';
 
@@ -31,6 +31,17 @@ const pool = new Pool({
 pool.on('error', (err) => {
   console.error('Erro inesperado no pool PostgreSQL:', err.message);
 });
+
+await pool.query(`
+  CREATE TABLE IF NOT EXISTS recuperacao_senhas (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    email TEXT NOT NULL,
+    codigo_hash TEXT NOT NULL,
+    expira_em TIMESTAMPTZ NOT NULL,
+    criado_em TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  CREATE INDEX IF NOT EXISTS idx_recuperacao_senhas_email ON recuperacao_senhas(email, expira_em);
+`);
 app.use(helmet());
 app.use(cors({ origin: process.env.CORS_ORIGIN || '*', credentials: false }));
 app.use(express.json({ limit: '1mb' }));
@@ -92,6 +103,72 @@ app.post('/api/auth/login', asyncRoute(async (req, res) => {
 }));
 app.get('/api/auth/me', auth, (req, res) => { const u = req.user; res.json({ usuario: { id: u.id, nome: u.nome, email: u.email, papel: u.papel }, instituicao: { id: u.instituicao_id, nome: u.instituicao_nome, tipo: u.instituicao_tipo, limite_usuarios: u.limite_usuarios, codigo_convite: u.codigo_convite } }); });
 app.patch('/api/auth/me', auth, asyncRoute(async (req, res) => { const input = z.object({ nome: z.string().trim().min(2).max(120), email: z.string().trim().email().max(254) }).parse(req.body); const q = await pool.query('UPDATE usuarios SET nome=$1,email=$2 WHERE id=$3 RETURNING id,nome,email,papel', [input.nome, input.email.toLowerCase(), req.user.id]); res.json({ usuario: q.rows[0] }); }));
+
+app.post('/api/auth/change-password', auth, asyncRoute(async (req, res) => {
+  const input = z.object({ senhaAtual: z.string().min(1).max(128), novaSenha: z.string().min(8).max(128) }).parse(req.body);
+  const atual = await pool.query('SELECT senha_hash FROM usuarios WHERE id=$1 AND ativo=true', [req.user.id]);
+  if (!atual.rowCount || !(await bcrypt.compare(input.senhaAtual, atual.rows[0].senha_hash))) {
+    return res.status(400).json({ erro: 'A senha atual está incorreta.' });
+  }
+  await pool.query('UPDATE usuarios SET senha_hash=$1, atualizado_em=now() WHERE id=$2', [await bcrypt.hash(input.novaSenha, 12), req.user.id]);
+  res.json({ ok: true, mensagem: 'Senha alterada com sucesso.' });
+}));
+
+app.post('/api/auth/forgot-password', asyncRoute(async (req, res) => {
+  const input = z.object({ email: z.string().trim().email().max(254) }).parse(req.body);
+  if (!process.env.RESEND_API_KEY || process.env.RESEND_API_KEY.includes('change_me') || process.env.RESEND_API_KEY.includes('CHANGE_ME') || !process.env.EMAIL_FROM || process.env.EMAIL_FROM.includes('seu-dominio-verificado.com')) {
+    return res.status(503).json({ erro: 'Recuperação por e-mail ainda não está configurada no servidor. Configure RESEND_API_KEY e EMAIL_FROM.' });
+  }
+  const email = input.email.toLowerCase();
+  const user = await pool.query('SELECT id FROM usuarios WHERE email=$1 AND ativo=true', [email]);
+  // Resposta genérica para não revelar se um e-mail está cadastrado.
+  if (!user.rowCount) return res.json({ ok: true, mensagem: 'Se a conta existir, o código será enviado.' });
+  const codigo = String(randomBytes(4).readUInt32BE(0) % 1000000).padStart(6, '0');
+  const codigoHash = createHash('sha256').update(codigo).digest('hex');
+  await pool.query('DELETE FROM recuperacao_senhas WHERE email=$1', [email]);
+  await pool.query(
+    "INSERT INTO recuperacao_senhas(email,codigo_hash,expira_em) VALUES($1,$2,now() + interval '15 minutes')",
+    [email, codigoHash],
+  );
+  const envio = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      from: process.env.EMAIL_FROM,
+      to: [email],
+      subject: 'Código de recuperação da senha do TechTag',
+      text: `Seu código para redefinir a senha do TechTag é ${codigo}. Ele expira em 15 minutos. Se você não solicitou esta alteração, ignore este e-mail.`,
+    }),
+  });
+  if (!envio.ok) {
+    await pool.query('DELETE FROM recuperacao_senhas WHERE email=$1', [email]);
+    console.error('Falha no envio de e-mail de recuperação:', envio.status);
+    return res.status(503).json({ erro: 'Não foi possível enviar o e-mail de recuperação. Tente novamente mais tarde.' });
+  }
+  res.json({ ok: true, mensagem: 'Se a conta existir, o código será enviado.' });
+}));
+
+app.post('/api/auth/reset-password', asyncRoute(async (req, res) => {
+  const input = z.object({
+    email: z.string().trim().email().max(254),
+    codigo: z.string().regex(/^\d{6}$/),
+    novaSenha: z.string().min(8).max(128),
+  }).parse(req.body);
+  const email = input.email.toLowerCase();
+  const codigoHash = createHash('sha256').update(input.codigo).digest('hex');
+  const token = await pool.query(
+    'SELECT id FROM recuperacao_senhas WHERE email=$1 AND codigo_hash=$2 AND expira_em > now() ORDER BY criado_em DESC LIMIT 1',
+    [email, codigoHash],
+  );
+  if (!token.rowCount) return res.status(400).json({ erro: 'Código inválido ou expirado. Solicite outro código.' });
+  const atualizado = await pool.query(
+    'UPDATE usuarios SET senha_hash=$1, atualizado_em=now() WHERE email=$2 AND ativo=true RETURNING id',
+    [await bcrypt.hash(input.novaSenha, 12), email],
+  );
+  await pool.query('DELETE FROM recuperacao_senhas WHERE email=$1', [email]);
+  if (!atualizado.rowCount) return res.status(400).json({ erro: 'Não foi possível redefinir a senha. Solicite outro código.' });
+  res.json({ ok: true, mensagem: 'Senha redefinida com sucesso.' });
+}));
 const resources = {
   equipamentos: {
     fields: [

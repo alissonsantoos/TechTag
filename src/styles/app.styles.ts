@@ -5,6 +5,10 @@ export const estilos = StyleSheet.create({
     flex: 1,
     backgroundColor: '#FFFFFF',
   },
+  loginFormaTopoEscura: { backgroundColor: '#172437' },
+  loginFormaBaseEscura: { backgroundColor: '#111C2B' },
+  loginCampoEscuro: { backgroundColor: '#121D2B', borderColor: '#40516A' },
+  loginInputEscuro: { color: '#F1F5F9' },
   loginFormaTopo: {
     position: 'absolute',
     top: -90,
@@ -48,6 +52,8 @@ export const estilos = StyleSheet.create({
     color: '#63738A',
     fontSize: 14,
     marginTop: 4,
+    textAlign: 'center',
+    lineHeight: 20,
   },
   loginCampo: {
     flexDirection: 'row',
@@ -59,7 +65,7 @@ export const estilos = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#D9E3F0',
-    borderRadius: 10,
+    borderRadius: 12,
   },
   loginIcone: {
     width: 22,
@@ -71,12 +77,13 @@ export const estilos = StyleSheet.create({
     color: '#12345A',
   },
   loginBotao: {
-    height: 52,
+    minHeight: 52,
     marginTop: 4,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: '#0877E8',
-    borderRadius: 10,
+    borderRadius: 12,
+    elevation: 2,
   },
   loginBotaoTexto: {
     color: '#FFFFFF',
@@ -104,11 +111,18 @@ export const estilos = StyleSheet.create({
   },
   areaSegura: {
     flex: 1,
-    backgroundColor: '#F3F7FC',
+    backgroundColor: '#F6F8FC',
   },
+  areaSeguraEscura: { backgroundColor: '#101722' },
+  conteudoEscuro: { backgroundColor: '#101722' },
+  topBarEscura: { backgroundColor: '#111C2B' },
+  cartaoEscuro: { backgroundColor: '#1B2736', borderColor: '#344356', elevation: 0 },
+  campoEscuro: { backgroundColor: '#121D2B', borderColor: '#40516A', color: '#F1F5F9' },
+  textoClaro: { color: '#F1F5F9' },
+  textoSecundarioEscuro: { color: '#B7C3D2' },
   topBar: {
     minHeight: 72, backgroundColor: '#075BB5', flexDirection: 'row', alignItems: 'center',
-    paddingHorizontal: 16, paddingVertical: 10, gap: 12, elevation: 3,
+    paddingHorizontal: 20, paddingVertical: 10, gap: 12, elevation: 4,
   },
   topBarVoltar: { width: 34, height: 40, alignItems: 'center', justifyContent: 'center' },
   topBarVoltarTexto: { color: '#FFFFFF', fontSize: 27, fontWeight: '500', lineHeight: 34 },
@@ -134,10 +148,26 @@ export const estilos = StyleSheet.create({
   menuDivisor: { height: 1, backgroundColor: '#E8EEF6', marginTop: 12 },
   menuVersao: { color: '#93A0B0', fontSize: 10, marginTop: 'auto', paddingTop: 22, textAlign: 'center' },
   perfilCabecalho: { alignItems: 'center', paddingVertical: 24 },
+  perfilCabecalhoLinha: { flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 16, paddingVertical: 18, marginBottom: 12, borderRadius: 16, borderWidth: 1, borderColor: '#E0EAF6' },
+  perfilCabecalhoDados: { flex: 1, minWidth: 0, alignItems: 'stretch', justifyContent: 'center', gap: 2 },
+  perfilAvatarBotao: { width: 88, height: 88, borderRadius: 44, alignItems: 'center', justifyContent: 'center', backgroundColor: '#DCEEFF', borderWidth: 3, borderColor: '#FFFFFF', elevation: 2 },
+  perfilAvatarImagem: { width: 88, height: 88, borderRadius: 44, borderWidth: 3, borderColor: '#FFFFFF' },
+  perfilBotoesFoto: { width: '100%', flexDirection: 'row', alignItems: 'stretch', gap: 8, marginTop: 10 },
+  perfilBotaoFoto: { flex: 1, minWidth: 0, minHeight: 36, paddingHorizontal: 8, paddingVertical: 8, borderRadius: 9, backgroundColor: '#075BB5', alignItems: 'center', justifyContent: 'center' },
+  perfilBotaoFotoSecundario: { backgroundColor: '#FFF0F0', borderWidth: 1, borderColor: '#F3D0D0' },
+  perfilBotaoFotoTexto: { color: '#FFFFFF', fontSize: 12, fontWeight: '700', textAlign: 'center' },
+  perfilBotaoFotoTextoRemover: { color: '#A52E24' },
+  menuAvatarImagem: { width: 48, height: 48, borderRadius: 24, borderWidth: 1, borderColor: '#E2F0FF' },
   perfilAvatar: { width: 76, height: 76, borderRadius: 38, backgroundColor: '#DCEEFF', alignItems: 'center', justifyContent: 'center', marginBottom: 10, borderWidth: 3, borderColor: '#FFFFFF' },
   perfilAvatarTexto: { fontSize: 32, fontWeight: '800', color: '#075BB5' },
   perfilNome: { color: '#173A60', fontSize: 20, fontWeight: '800' },
   perfilSubtitulo: { color: '#71839A', fontSize: 12, marginTop: 4 },
+  temaLinha: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingTop: 8 },
+  temaTextoGrupo: { flex: 1, minWidth: 0 },
+  temaAlternador: { width: 54, height: 32, borderRadius: 16, padding: 4, justifyContent: 'center', backgroundColor: '#C7D0DC', borderWidth: 1, borderColor: '#AEB9C7' },
+  temaAlternadorAtivo: { backgroundColor: '#0877E8', borderColor: '#0877E8' },
+  temaAlternadorPonto: { width: 22, height: 22, borderRadius: 11, backgroundColor: '#FFFFFF', alignSelf: 'flex-start', elevation: 1 },
+  temaAlternadorPontoAtivo: { alignSelf: 'flex-end' },
   perfilMetricas: { flexDirection: 'row', justifyContent: 'space-around', paddingTop: 18, marginTop: 14, borderTopWidth: 1, borderTopColor: '#E8EEF6' },
   perfilNumero: { color: '#075BB5', fontSize: 22, fontWeight: '800', textAlign: 'center' },
   qrIntro: { alignItems: 'center', paddingTop: 8, paddingBottom: 18 },
@@ -176,7 +206,19 @@ export const estilos = StyleSheet.create({
   bottomQrCirculoAtivo: { backgroundColor: '#003F86', borderColor: '#B9D8FF', transform: [{ scale: 1.04 }] },
   bottomQrTexto: { color: '#FFFFFF', fontSize: 25, fontWeight: '700' },
 
-  contratosResumoLinha: { flexDirection: 'row', gap: 8, marginBottom: 8 },
+  contratosCabecalho: { marginBottom: 8 },
+  contratosResumoLinha: { flexDirection: 'row', gap: 8, marginBottom: 14 },
+  contratosAbas: { flexDirection: 'row', backgroundColor: '#E8EFF8', padding: 4, borderRadius: 12, marginBottom: 14, gap: 4 },
+  contratoAba: { flex: 1, minHeight: 42, borderRadius: 9, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
+  contratoAbaAtiva: { backgroundColor: '#FFFFFF', elevation: 1 },
+  contratoAbaTexto: { color: '#63738A', fontSize: 12, fontWeight: '700', textAlign: 'center' },
+  contratoAbaTextoAtiva: { color: '#075BB5' },
+  contratoObservacoesCampo: { minHeight: 92, paddingTop: 12 },
+  contratoObservacoes: { color: '#536981', fontSize: 12, lineHeight: 18, backgroundColor: '#F6F8FC', borderRadius: 9, padding: 10, marginTop: 4, marginBottom: 10 },
+  contratoAcoes: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8, marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#E8EEF6' },
+  contratoAcaoBotao: { minWidth: 74, alignItems: 'center', paddingHorizontal: 14, paddingVertical: 9, borderRadius: 9, backgroundColor: '#EAF3FF' },
+  contratoAcaoExcluir: { backgroundColor: '#FFF0F0' },
+  contratoAcaoTexto: { color: '#075BB5', fontSize: 12, fontWeight: '800' },
   contratoResumoCard: { flex: 1, minWidth: 0, borderRadius: 14, paddingVertical: 12, paddingHorizontal: 10, alignItems: 'center', borderWidth: 1, borderColor: '#E0EAF6' },
   contratoResumoIcone: { color: '#075BB5', fontSize: 19, fontWeight: '800', marginBottom: 3 },
   contratoResumoNumero: { color: '#173A60', fontSize: 23, fontWeight: '800' },
@@ -198,7 +240,7 @@ export const estilos = StyleSheet.create({
   membroLinha: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   badgePapel: { alignSelf: 'flex-start', color: '#075BB5', backgroundColor: '#EAF2FC', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, fontSize: 11, fontWeight: '700', marginTop: 2 },
   codigoConvite: { textAlign: 'center', color: '#075BB5', fontSize: 28, fontWeight: '800', letterSpacing: 7, backgroundColor: '#F0F7FF', borderRadius: 12, padding: 18, marginVertical: 10 },
-  cartaoResumo: { minHeight: 100, borderColor: '#E1ECF8', borderRadius: 14, padding: 14 },
+  cartaoResumo: { minHeight: 108, borderColor: '#E1ECF8', borderRadius: 14, padding: 14 },
   resumoGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' },
   resumoAzulClaro: { width: '48.5%', backgroundColor: '#F0F7FF', borderColor: '#E2EEFC' },
   resumoAlerta: { width: '48.5%', backgroundColor: '#FFF8EC', borderColor: '#F9E8CA' },
@@ -207,10 +249,13 @@ export const estilos = StyleSheet.create({
   linkAzul: { color: '#0877E8', fontSize: 12, fontWeight: '700', marginBottom: 10 },
   vencimentoCard: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E0EAF6', borderRadius: 13, padding: 12, marginBottom: 9 },
   vencimentoIcone: { width: 38, height: 38, borderRadius: 11, backgroundColor: '#E5F1FF', alignItems: 'center', justifyContent: 'center' },
-  statusPill: { paddingHorizontal: 9, paddingVertical: 5, borderRadius: 12 },
+  statusPill: { paddingHorizontal: 9, paddingVertical: 5, borderRadius: 12, alignSelf: 'flex-start' },
   statusVigente: { backgroundColor: '#D9F7E7' },
   statusAtencao: { backgroundColor: '#FFF0CC' },
   statusVencido: { backgroundColor: '#FFE1E1' },
+  statusEmUso: { backgroundColor: '#DCEEFF' },
+  statusEstoque: { backgroundColor: '#EDEFF3' },
+  statusManutencao: { backgroundColor: '#FFF0CC' },
   statusPillTexto: { color: '#36506C', fontSize: 10, fontWeight: '700' },
   filtrosLinha: { flexDirection: 'row', gap: 8, marginBottom: 14 },
   filtroChip: { backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#DCE7F4', borderRadius: 20, paddingHorizontal: 13, paddingVertical: 9 },
@@ -232,8 +277,8 @@ export const estilos = StyleSheet.create({
     marginTop: 12,
   },
   conteudo: {
-    padding: 16,
-    paddingBottom: 30,
+    padding: 20,
+    paddingBottom: 32,
   },
   nomeAplicativo: {
     color: '#0877E8',
@@ -246,7 +291,7 @@ export const estilos = StyleSheet.create({
   },
   destaque: {
     backgroundColor: '#FFFFFF', borderColor: '#E2ECF8', borderWidth: 1,
-    borderRadius: 16, padding: 18, marginBottom: 18, elevation: 1,
+    borderRadius: 18, padding: 20, marginBottom: 20, elevation: 2,
   },
   textoDestaque: {
     color: '#12345A',
@@ -273,7 +318,7 @@ export const estilos = StyleSheet.create({
   },
   cartao: {
     backgroundColor: '#FFFFFF', borderRadius: 14, borderWidth: 1,
-    borderColor: '#E0EAF6', padding: 15, marginBottom: 11, elevation: 1,
+    borderColor: '#E0EAF6', padding: 16, marginBottom: 12, elevation: 1,
   },
   rotulo: {
     color: '#63738A',
@@ -291,7 +336,8 @@ export const estilos = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 12,
     paddingHorizontal: 14,
-    paddingVertical: 13,
+    minHeight: 52,
+    paddingVertical: 12,
     fontSize: 15,
     marginBottom: 18,
     color: '#12345A',
@@ -368,11 +414,13 @@ export const estilos = StyleSheet.create({
     backgroundColor: '#E5ECF5',
     marginVertical: 10,
   },
-  botao: {
+    botao: {
     backgroundColor: '#0877E8',
     borderRadius: 13,
-    padding: 16,
+    minHeight: 52,
+    paddingHorizontal: 16,
     alignItems: 'center',
+    justifyContent: 'center',
     marginTop: 10,
   },
   textoBotao: {
@@ -397,8 +445,10 @@ export const estilos = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#0877E8',
     borderRadius: 12,
-    padding: 12,
+    minHeight: 44,
+    paddingHorizontal: 12,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   textoAcao: {
     color: '#0877E8',
@@ -409,5 +459,223 @@ export const estilos = StyleSheet.create({
     fontSize: 17,
     fontWeight: 'bold',
     marginBottom: 10,
+  },
+  pressionado: {
+    opacity: 0.72,
+  },
+  resultadoBusca: {
+    color: '#63738A',
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: -4,
+    marginBottom: 12,
+  },
+  estadoVazio: {
+    alignItems: 'center',
+    paddingVertical: 28,
+  },
+  estadoVazioIcone: {
+    color: '#0877E8',
+    fontSize: 34,
+    fontWeight: '700',
+    marginBottom: 10,
+  },
+  estadoVazioTexto: {
+    textAlign: 'center',
+    marginBottom: 16,
+  },
+  estadoVazioAcao: {
+    alignSelf: 'center',
+    flexGrow: 0,
+    paddingHorizontal: 16,
+  },
+  itemInventario: {
+    padding: 0,
+    overflow: 'hidden',
+  },
+  itemInventarioAbrir: {
+    padding: 16,
+  },
+  itemInventarioTopo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  itemInventarioIcone: {
+    width: 42,
+    height: 42,
+    borderRadius: 12,
+    backgroundColor: '#E8F2FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  itemInventarioIconeTexto: {
+    color: '#075BB5',
+    fontSize: 20,
+    fontWeight: '800',
+  },
+  itemInventarioDados: {
+    flex: 1,
+    minWidth: 0,
+  },
+  itemInventarioMeta: {
+    color: '#637A94',
+    fontSize: 12,
+    marginTop: -5,
+  },
+  itemInventarioResponsavel: {
+    color: '#405975',
+    fontSize: 13,
+    marginTop: 14,
+  },
+  itemInventarioRodape: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 12,
+  },
+  itemInventarioTipo: {
+    color: '#637A94',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  itemInventarioDetalhe: {
+    color: '#0877E8',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  itemInventarioAcoes: {
+    flexDirection: 'row',
+    borderTopWidth: 1,
+    borderTopColor: '#E8EEF6',
+  },
+  itemInventarioAcao: {
+    flex: 1,
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRightWidth: 1,
+    borderRightColor: '#E8EEF6',
+  },
+  itemInventarioAcaoPerigo: {
+    borderRightWidth: 0,
+  },
+  itemInventarioAcaoUnica: {
+    borderRightWidth: 0,
+  },
+  textoAcaoPerigo: {
+    color: '#B42318',
+  },
+
+    // ===== TEMA ESCURO - COMPONENTES =====
+
+  menuPainelEscuro: {
+    backgroundColor: '#172437',
+  },
+  menuNomeEscuro: {
+    color: '#F1F5F9',
+  },
+  menuEmailEscuro: {
+    color: '#B7C3D2',
+  },
+
+  perfilCabecalhoEscuro: {
+    backgroundColor: '#1B2736',
+    borderColor: '#344356',
+  },
+  perfilNomeEscuro: {
+    color: '#F1F5F9',
+  },
+  perfilSubtituloEscuro: {
+    color: '#B7C3D2',
+  },
+
+  qrCardEscuro: {
+    backgroundColor: '#1B2736',
+    borderColor: '#344356',
+  },
+  qrTituloEscuro: {
+    color: '#F1F5F9',
+  },
+
+  contratosAbasEscuro: {
+    backgroundColor: '#172437',
+  },
+  contratoAbaAtivaEscuro: {
+    backgroundColor: '#26384D',
+  },
+  contratoAbaTextoEscuro: {
+    color: '#B7C3D2',
+  },
+  contratoAbaTextoAtivaEscuro: {
+    color: '#8FC5FF',
+  },
+  contratoObservacoesEscuro: {
+    backgroundColor: '#121D2B',
+    color: '#D5DFEA',
+  },
+  contratoInfoValorEscuro: {
+    color: '#F1F5F9',
+  },
+  contratoAbrirEscuro: {
+    color: '#8FC5FF',
+  },
+  contratosVazioEscuro: {
+    backgroundColor: '#1B2736',
+    borderColor: '#344356',
+  },
+
+  contratoResumoEscuro: {
+    backgroundColor: '#1B2736',
+    borderColor: '#344356',
+  },
+  contratoResumoNumeroEscuro: {
+    color: '#F1F5F9',
+  },
+  contratoResumoLegendaEscuro: {
+    color: '#B7C3D2',
+  },
+
+  resumoAzulEscuro: {
+    backgroundColor: '#1B3048',
+    borderColor: '#304D6C',
+  },
+  resumoAlertaEscuro: {
+    backgroundColor: '#382F24',
+    borderColor: '#65502F',
+  },
+
+  vencimentoCardEscuro: {
+    backgroundColor: '#1B2736',
+    borderColor: '#344356',
+  },
+
+  filtroChipEscuro: {
+    backgroundColor: '#1B2736',
+    borderColor: '#40516A',
+  },
+  filtroChipTextoEscuro: {
+    color: '#D5DFEA',
+  },
+
+  tabsDetalheEscuro: {
+    backgroundColor: '#172437',
+  },
+  tabDetalheAtivaEscuro: {
+    backgroundColor: '#26384D',
+  },
+  tabDetalheTextoEscuro: {
+    color: '#B7C3D2',
+  },
+  tabDetalheTextoAtivoEscuro: {
+    color: '#8FC5FF',
+  },
+
+  destaqueEscuro: {
+    backgroundColor: '#1B2736',
+    borderColor: '#344356',
+  },
+  textoDestaqueEscuro: {
+    color: '#F1F5F9',
   },
 });
