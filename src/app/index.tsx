@@ -4,7 +4,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as ImagePicker from 'expo-image-picker';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
-import * as SQLite from 'expo-sqlite';
+import type * as SQLite from 'expo-sqlite';
 import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -22,57 +22,15 @@ import {
 import QRCode from 'react-native-qrcode-svg';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as XLSX from 'xlsx';
-import { configurarToken, obterUrlApi, requisicaoApi } from '../api';
-import { estilos } from '../styles/app.styles';
+import { configurarToken, obterUrlApi, requisicaoApi } from '../services/api';
+import { estilosClaros, estilosEscuros } from '../styles/app.styles';
+import { abrirBancoUmaVez } from '../database/banco';
+import { CampoSenha, RequisitosSenha, AvisoConfirmacao } from '../components/CamposSenha';
+import { MENSAGEM_SENHA_FRACA, avaliarSenha } from '../utils/senha';
+import { dataApiParaTela, dataTelaParaApi, vencimentoStatus } from '../utils/datas';
+import type { Equipamento, EquipamentoBanco, Tela, Contrato, MembroEquipe, Evento, SessaoApi, EstilosApp } from '../types';
 
-type Equipamento = {
-  id: string;
-  hostname: string;
-  numeroSerieDesktop: string;
-  responsavel: string;
-  tipo: 'Proprio' | 'Locado';
-  status: 'em_uso' | 'estoque' | 'manutencao';
-  vencimento: string;
-  localizacao: string;
-  empresaLocadora: string;
-  monitores: string[];
-};
-
-type EquipamentoBanco = {
-  id: string;
-  hostname: string;
-  numero_serie_desktop: string;
-  responsavel: string;
-  tipo: 'Proprio' | 'Locado';
-  status: 'em_uso' | 'estoque' | 'manutencao';
-  vencimento: string;
-  monitores: string;
-  localizacao: string;
-  empresa_locadora: string;
-};
-
-type Tela = 'inicio' | 'lista' | 'cadastro' | 'login' | 'registro' | 'recuperarSenha' | 'leitor' | 'detalhes' | 'contratos' | 'responsaveis' | 'historico' | 'perfil' | 'equipe' | 'relatorios';
-type Contrato = { id: string; fornecedor: string; numero: string; data_inicio: string; data_vencimento: string; observacoes: string };
-
-type MembroEquipe = { id: string; nome: string; email: string; papel: 'admin' | 'membro'; };
-type Evento = { id: string; equipamento_id: string; hostname: string; tipo: string; titulo: string; descricao: string; autor: string; criado_em: string };
-type SessaoApi = { token: string; usuario: { id: string; nome: string; email: string; papel: 'admin' | 'membro' }; instituicao: { id: string; nome: string; tipo: 'individual' | 'profissional'; limite_usuarios: number; codigo_convite: string | null } };
 const API_CENTRAL_ATIVA = Boolean(obterUrlApi());
-function dataApiParaTela(valor: unknown): string {
-  if (!valor) return '';
-  const texto = String(valor).slice(0, 10);
-  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(texto);
-  return iso ? `${iso[3]}/${iso[2]}/${iso[1]}` : String(valor);
-}
-function dataTelaParaApi(valor: string): string | null {
-  const texto = valor.trim();
-  if (!texto) return null;
-  const br = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(texto);
-  if (br) return `${br[3]}-${br[2]}-${br[1]}`;
-  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(texto);
-  return iso ? texto : null;
-}
-
 export default function TelaInicial() {
   const [tela, setTela] = useState<Tela>('login');
 
@@ -159,6 +117,8 @@ export default function TelaInicial() {
   const [emailPerfil, setEmailPerfil] = useState('');
   const [fotoPerfil, setFotoPerfil] = useState('');
   const [temaEscuro, setTemaEscuro] = useState(false);
+  const estilos = temaEscuro ? estilosEscuros : estilosClaros;
+  const corPlaceholder = temaEscuro ? '#9FB0C5' : '#5A6C84';
   const [senhaAtual, setSenhaAtual] = useState('');
   const [novaSenha, setNovaSenha] = useState('');
   const [confirmarNovaSenha, setConfirmarNovaSenha] = useState('');
@@ -167,6 +127,10 @@ export default function TelaInicial() {
   const [novaSenhaRecuperacao, setNovaSenhaRecuperacao] = useState('');
   const [confirmarSenhaRecuperacao, setConfirmarSenhaRecuperacao] = useState('');
   const [codigoEnviado, setCodigoEnviado] = useState(false);
+  const [segundosReenvio, setSegundosReenvio] = useState(0);
+  const [enviandoCodigo, setEnviandoCodigo] = useState(false);
+  const [redefinindoSenha, setRedefinindoSenha] = useState(false);
+  const [alterandoSenha, setAlterandoSenha] = useState(false);
   const [contratos, setContratos] = useState<Contrato[]>([]);
   const [mostrarFormularioContrato, setMostrarFormularioContrato] = useState(false);
   const [contratoEditandoId, setContratoEditandoId] = useState<string | null>(null);
@@ -194,6 +158,12 @@ export default function TelaInicial() {
   const rotuloTema = [estilos.rotulo, temaEscuro && estilos.textoClaro];
   const ajudaTema = [estilos.textoAjuda, temaEscuro && estilos.textoSecundarioEscuro];
   const qrRef = useRef<any>(null);
+
+  useEffect(() => {
+    if (segundosReenvio <= 0) return;
+    const t = setTimeout(() => setSegundosReenvio((v) => Math.max(0, v - 1)), 1000);
+    return () => clearTimeout(t);
+  }, [segundosReenvio]);
 
   const [nomeUsuario, setNomeUsuario] = useState('');
   const [emailUsuario, setEmailUsuario] = useState('');
@@ -293,132 +263,7 @@ export default function TelaInicial() {
 
     async function prepararBanco() {
       try {
-        const conexao = await SQLite.openDatabaseAsync('techtag.db');
-
-        await conexao.execAsync(`
-          PRAGMA foreign_keys = ON;
-          CREATE TABLE IF NOT EXISTS cache_offline (chave TEXT PRIMARY KEY NOT NULL, valor TEXT NOT NULL, atualizado_em TEXT NOT NULL);
-          CREATE TABLE IF NOT EXISTS fila_sincronizacao (id TEXT PRIMARY KEY NOT NULL, metodo TEXT NOT NULL, caminho TEXT NOT NULL, corpo TEXT NOT NULL, criado_em TEXT NOT NULL, tentativas INTEGER NOT NULL DEFAULT 0, ultimo_erro TEXT DEFAULT '');
-          CREATE TABLE IF NOT EXISTS autenticacao_offline (email TEXT PRIMARY KEY NOT NULL COLLATE NOCASE, salt TEXT NOT NULL, senha_hash TEXT NOT NULL, sessao TEXT NOT NULL, atualizado_em TEXT NOT NULL);
-          CREATE TABLE IF NOT EXISTS instituicoes (
-            id TEXT PRIMARY KEY NOT NULL,
-            nome TEXT NOT NULL,
-            tipo TEXT NOT NULL CHECK (tipo IN ('individual', 'profissional')),
-            limite INTEGER NOT NULL DEFAULT 1,
-            codigo_convite TEXT COLLATE NOCASE UNIQUE,
-            criado_em TEXT NOT NULL
-          );
-          CREATE TABLE IF NOT EXISTS usuarios (
-            id TEXT PRIMARY KEY NOT NULL,
-            nome TEXT NOT NULL,
-            email TEXT NOT NULL COLLATE NOCASE UNIQUE,
-            salt TEXT NOT NULL,
-            senha_hash TEXT NOT NULL,
-            criado_em TEXT NOT NULL,
-            instituicao_id TEXT,
-            papel TEXT NOT NULL DEFAULT 'admin' CHECK (papel IN ('admin', 'membro')),
-            FOREIGN KEY (instituicao_id) REFERENCES instituicoes(id)
-          );
-          CREATE TABLE IF NOT EXISTS equipamentos (
-            id TEXT PRIMARY KEY NOT NULL,
-            hostname TEXT NOT NULL,
-            numero_serie_desktop TEXT NOT NULL,
-            responsavel TEXT NOT NULL DEFAULT '',
-            tipo TEXT NOT NULL CHECK (tipo IN ('Proprio', 'Locado')),
-            vencimento TEXT NOT NULL DEFAULT '',
-            localizacao TEXT NOT NULL DEFAULT '',
-            empresa_locadora TEXT NOT NULL DEFAULT '',
-            monitores TEXT NOT NULL DEFAULT '[]',
-            instituicao_id TEXT,
-            patrimonio TEXT DEFAULT '', marca TEXT DEFAULT '', modelo TEXT DEFAULT '', serie TEXT DEFAULT '',
-            status TEXT NOT NULL DEFAULT 'em_uso' CHECK (status IN ('em_uso','estoque','manutencao')),
-            contrato_id TEXT, responsavel_id TEXT
-          );
-          CREATE TABLE IF NOT EXISTS historico (
-            id TEXT PRIMARY KEY NOT NULL,
-            equipamento_id TEXT NOT NULL,
-            hostname TEXT NOT NULL,
-            tipo TEXT NOT NULL,
-            titulo TEXT NOT NULL,
-            descricao TEXT NOT NULL DEFAULT '',
-            autor TEXT NOT NULL,
-            criado_em TEXT NOT NULL,
-            instituicao_id TEXT
-          );
-          CREATE TABLE IF NOT EXISTS contratos (
-            id TEXT PRIMARY KEY NOT NULL,
-            instituicao_id TEXT NOT NULL,
-            fornecedor TEXT NOT NULL,
-            numero TEXT NOT NULL,
-            data_inicio TEXT NOT NULL,
-            data_vencimento TEXT NOT NULL,
-            observacoes TEXT NOT NULL DEFAULT '',
-            UNIQUE(instituicao_id, numero),
-            FOREIGN KEY (instituicao_id) REFERENCES instituicoes(id)
-          );
-          CREATE TABLE IF NOT EXISTS responsaveis (
-            id TEXT PRIMARY KEY NOT NULL,
-            instituicao_id TEXT NOT NULL,
-            nome TEXT NOT NULL,
-            email TEXT NOT NULL DEFAULT '',
-            telefone TEXT NOT NULL DEFAULT '',
-            setor TEXT NOT NULL DEFAULT '',
-            unidade TEXT NOT NULL DEFAULT '',
-            FOREIGN KEY (instituicao_id) REFERENCES instituicoes(id)
-          );
-        `);
-        const colunasHistorico = await conexao.getAllAsync<any>(
-          "PRAGMA table_info(historico);"
-        );
-
-        console.log("COLUNAS HISTORICO:", colunasHistorico);
-        // Migração compatível com bancos criados nas versões anteriores do TechTag.
-        async function garantirColuna(tabela: string, coluna: string, definicao: string) {
-          const colunas = await conexao.getAllAsync<{ name: string }>(`PRAGMA table_info(${tabela});`);
-          if (!colunas.some((c) => c.name === coluna)) await conexao.execAsync(`ALTER TABLE ${tabela} ADD COLUMN ${coluna} ${definicao};`);
-        }
-        await garantirColuna('usuarios', 'instituicao_id', 'TEXT');
-        await garantirColuna('usuarios', 'papel', "TEXT NOT NULL DEFAULT 'admin'");
-        await garantirColuna('equipamentos', 'instituicao_id', 'TEXT');
-        await garantirColuna('equipamentos', 'patrimonio', "TEXT DEFAULT ''");
-        await garantirColuna('equipamentos', 'marca', "TEXT DEFAULT ''");
-        await garantirColuna('equipamentos', 'modelo', "TEXT DEFAULT ''");
-        await garantirColuna('equipamentos', 'serie', "TEXT DEFAULT ''");
-        await garantirColuna('equipamentos', 'status', "TEXT NOT NULL DEFAULT 'em_uso'");
-        await garantirColuna('equipamentos', 'contrato_id', 'TEXT');
-        await garantirColuna('equipamentos', 'responsavel_id', 'TEXT');
-        await garantirColuna('historico', 'instituicao_id', 'TEXT');
-        await garantirColuna('equipamentos', 'localizacao', "TEXT NOT NULL DEFAULT ''");
-        await garantirColuna('equipamentos', 'empresa_locadora', "TEXT NOT NULL DEFAULT ''");
-        // Remove a antiga unicidade global do hostname e substitui por unicidade dentro da instituição.
-        const definicaoEquipamentos = await conexao.getFirstAsync<{ sql: string }>("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'equipamentos';");
-        if (definicaoEquipamentos?.sql && /hostname\s+TEXT\s+NOT NULL\s+UNIQUE/i.test(definicaoEquipamentos.sql)) {
-          await conexao.execAsync(`DROP INDEX IF EXISTS idx_equipamentos_instituicao;
-            ALTER TABLE equipamentos RENAME TO equipamentos_legacy_migracao;
-            CREATE TABLE equipamentos (
-  id TEXT PRIMARY KEY NOT NULL,
-  hostname TEXT NOT NULL,
-  numero_serie_desktop TEXT NOT NULL,
-  responsavel TEXT NOT NULL DEFAULT '',
-  tipo TEXT NOT NULL CHECK (tipo IN ('Proprio', 'Locado')),
-  vencimento TEXT NOT NULL DEFAULT '',
-  localizacao TEXT NOT NULL DEFAULT '',
-  empresa_locadora TEXT NOT NULL DEFAULT '',
-  monitores TEXT NOT NULL DEFAULT '[]',
-  instituicao_id TEXT,
-  patrimonio TEXT DEFAULT '',
-  marca TEXT DEFAULT '',
-  modelo TEXT DEFAULT '',
-  serie TEXT DEFAULT '',
-  status TEXT NOT NULL DEFAULT 'em_uso' CHECK (status IN ('em_uso','estoque','manutencao')),
-  contrato_id TEXT,
-  responsavel_id TEXT
-);
-            INSERT INTO equipamentos (id, hostname, numero_serie_desktop, responsavel, tipo, vencimento, monitores, instituicao_id, patrimonio, marca, modelo, serie, status, contrato_id, responsavel_id)
-              SELECT id, hostname, numero_serie_desktop, responsavel, tipo, vencimento, monitores, instituicao_id, patrimonio, marca, modelo, serie, status, contrato_id, responsavel_id FROM equipamentos_legacy_migracao;
-            DROP TABLE equipamentos_legacy_migracao;`);
-        }
-        await conexao.execAsync(`CREATE UNIQUE INDEX IF NOT EXISTS idx_equipamentos_hostname_instituicao ON equipamentos(instituicao_id, hostname COLLATE NOCASE); CREATE INDEX IF NOT EXISTS idx_equipamentos_instituicao ON equipamentos(instituicao_id); CREATE INDEX IF NOT EXISTS idx_historico_instituicao ON historico(instituicao_id); CREATE INDEX IF NOT EXISTS idx_usuarios_instituicao ON usuarios(instituicao_id);`);
+        const conexao = await abrirBancoUmaVez();
         if (ativo) setBanco(conexao);
       } catch (erro) {
         console.error('Erro ao preparar o banco do TechTag:', erro);
@@ -484,6 +329,15 @@ export default function TelaInicial() {
   }
 
   async function carregarDadosInstituicao(idInstituicao: string) {
+    try {
+      await carregarDadosInstituicaoInterno(idInstituicao);
+    } catch (erro) {
+      console.error('Erro ao ler dados locais:', erro);
+      Alert.alert('Não foi possível ler os dados do dispositivo', `${erro instanceof Error ? erro.message : String(erro)}\n\nFeche totalmente o aplicativo e abra de novo. Se persistir, limpe os dados do app (ou desinstale) para recriar o banco local.`);
+    }
+  }
+
+  async function carregarDadosInstituicaoInterno(idInstituicao: string) {
     if (API_CENTRAL_ATIVA) {
       let registros: any[]; let historico: Evento[]; let contratosRemotos: Contrato[]; let sessao: { usuario: { id: string; nome: string; email: string; papel: 'admin' | 'membro' }; instituicao: { id: string; nome: string; tipo: 'individual' | 'profissional'; limite_usuarios: number; codigo_convite: string | null } };
       try {
@@ -614,11 +468,8 @@ export default function TelaInicial() {
       return;
     }
 
-    if (senhaUsuario.length < 8) {
-      Alert.alert(
-        'Senha fraca',
-        'Use uma senha com pelo menos 8 caracteres.',
-      );
+    if (!avaliarSenha(senhaUsuario).valida) {
+      Alert.alert('Senha fraca', MENSAGEM_SENHA_FRACA);
       return;
     }
 
@@ -894,21 +745,32 @@ export default function TelaInicial() {
   }
 
   async function alterarSenhaUsuario() {
-    if (!banco || !emailLogado) return;
-    if (!senhaAtual || novaSenha.length < 8 || novaSenha !== confirmarNovaSenha) {
-      Alert.alert('Confira as senhas', 'Informe a senha atual, crie uma nova com pelo menos 8 caracteres e confirme-a corretamente.');
+    if (!banco || !emailLogado || alterandoSenha) return;
+    if (!senhaAtual) {
+      Alert.alert('Senha atual', 'Informe sua senha atual para continuar.');
       return;
     }
+    if (!avaliarSenha(novaSenha).valida) {
+      Alert.alert('Nova senha fraca', MENSAGEM_SENHA_FRACA);
+      return;
+    }
+    if (novaSenha !== confirmarNovaSenha) {
+      Alert.alert('Senhas diferentes', 'A confirmação precisa ser igual à nova senha.');
+      return;
+    }
+    if (novaSenha === senhaAtual) {
+      Alert.alert('Escolha outra senha', 'A nova senha deve ser diferente da senha atual.');
+      return;
+    }
+    setAlterandoSenha(true);
     try {
-      if (novaSenha === senhaAtual) {
-        Alert.alert('Escolha outra senha', 'A nova senha deve ser diferente da senha atual.');
-        return;
-      }
-
+      let novoToken: string | null = null;
       // Em modo central, o servidor é a fonte principal da senha. Em modo local,
       // a autenticação original fica na tabela usuarios (não necessariamente em autenticacao_offline).
       if (API_CENTRAL_ATIVA) {
-        await requisicaoApi('/api/auth/change-password', { method: 'POST', body: JSON.stringify({ senhaAtual, novaSenha }) });
+        const resposta = await requisicaoApi<{ token?: string }>('/api/auth/change-password', { method: 'POST', body: JSON.stringify({ senhaAtual, novaSenha }) });
+        // O servidor encerra as demais sessões e devolve um token novo para esta.
+        if (resposta?.token) { novoToken = resposta.token; configurarToken(novoToken); }
       } else {
         const usuarioLocal = await banco.getFirstAsync<{ salt: string; senha_hash: string }>(
           'SELECT salt, senha_hash FROM usuarios WHERE email = ? COLLATE NOCASE;', emailLogado,
@@ -930,22 +792,28 @@ export default function TelaInicial() {
         'SELECT sessao FROM autenticacao_offline WHERE email = ? COLLATE NOCASE;', emailLogado,
       );
       if (cacheAuth) {
+        let sessaoCache: any = {};
+        try { sessaoCache = JSON.parse(cacheAuth.sessao); } catch { sessaoCache = {}; }
+        if (novoToken) sessaoCache.token = novoToken;
         await banco.runAsync(
-          'UPDATE autenticacao_offline SET salt = ?, senha_hash = ?, atualizado_em = ? WHERE email = ? COLLATE NOCASE;',
-          saltNovo, hashNovo, agora, emailLogado,
+          'UPDATE autenticacao_offline SET salt = ?, senha_hash = ?, sessao = ?, atualizado_em = ? WHERE email = ? COLLATE NOCASE;',
+          saltNovo, hashNovo, JSON.stringify(sessaoCache), agora, emailLogado,
         );
       }
       if (!API_CENTRAL_ATIVA) {
         await banco.runAsync('UPDATE usuarios SET salt = ?, senha_hash = ? WHERE email = ? COLLATE NOCASE;', saltNovo, hashNovo, emailLogado);
       }
       setSenhaAtual(''); setNovaSenha(''); setConfirmarNovaSenha('');
-      Alert.alert('Senha alterada', API_CENTRAL_ATIVA ? 'Sua senha foi alterada no servidor. Use a nova senha nos próximos acessos.' : 'Sua senha foi alterada neste dispositivo.');
+      Alert.alert('Senha alterada', API_CENTRAL_ATIVA ? 'Sua senha foi alterada no servidor. Os outros dispositivos precisarão entrar novamente com a nova senha.' : 'Sua senha foi alterada neste dispositivo.');
     } catch (erro) {
       Alert.alert('Não foi possível alterar a senha', erro instanceof Error ? erro.message : 'Tente novamente.');
+    } finally {
+      setAlterandoSenha(false);
     }
   }
 
   async function solicitarRecuperacaoSenha() {
+    if (enviandoCodigo || segundosReenvio > 0) return;
     const email = emailRecuperacao.trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       Alert.alert('E-mail inválido', 'Informe o e-mail usado no cadastro.');
@@ -955,31 +823,53 @@ export default function TelaInicial() {
       Alert.alert('Recuperação indisponível', 'A recuperação segura por e-mail exige a API central configurada. Para uma conta local sem API, use um dispositivo em que ainda consiga entrar ou configure a API antes de precisar recuperar a senha.');
       return;
     }
+    setEnviandoCodigo(true);
     try {
       await requisicaoApi('/api/auth/forgot-password', { method: 'POST', body: JSON.stringify({ email }) });
       setEmailRecuperacao(email);
+      setCodigoRecuperacao('');
       setCodigoEnviado(true);
-      Alert.alert('Se a conta existir', 'Se o e-mail estiver cadastrado, enviaremos um código de recuperação válido por 15 minutos. Confira também a pasta de spam.');
+      setSegundosReenvio(60);
     } catch (erro) {
       Alert.alert('Não foi possível solicitar a recuperação', erro instanceof Error ? erro.message : 'Verifique se a API e o serviço de e-mail estão configurados.');
+    } finally {
+      setEnviandoCodigo(false);
     }
   }
 
+  function usarOutroEmailRecuperacao() {
+    setCodigoEnviado(false); setCodigoRecuperacao(''); setNovaSenhaRecuperacao(''); setConfirmarSenhaRecuperacao(''); setSegundosReenvio(0);
+  }
+
   async function redefinirSenhaRecuperada() {
-    if (!API_CENTRAL_ATIVA) return;
-    if (!emailRecuperacao.trim() || !/^\d{6}$/.test(codigoRecuperacao.trim()) || novaSenhaRecuperacao.length < 8 || novaSenhaRecuperacao !== confirmarSenhaRecuperacao) {
-      Alert.alert('Confira os dados', 'Informe o código de 6 dígitos e uma nova senha com pelo menos 8 caracteres, confirmada corretamente.');
+    if (!API_CENTRAL_ATIVA || redefinindoSenha) return;
+    const email = emailRecuperacao.trim().toLowerCase();
+    if (!/^\d{6}$/.test(codigoRecuperacao.trim())) {
+      Alert.alert('Código incompleto', 'Digite o código de 6 dígitos que enviamos por e-mail.');
       return;
     }
+    if (!avaliarSenha(novaSenhaRecuperacao).valida) {
+      Alert.alert('Nova senha fraca', MENSAGEM_SENHA_FRACA);
+      return;
+    }
+    if (novaSenhaRecuperacao !== confirmarSenhaRecuperacao) {
+      Alert.alert('Senhas diferentes', 'A confirmação precisa ser igual à nova senha.');
+      return;
+    }
+    setRedefinindoSenha(true);
     try {
-      await requisicaoApi('/api/auth/reset-password', { method: 'POST', body: JSON.stringify({ email: emailRecuperacao.trim().toLowerCase(), codigo: codigoRecuperacao.trim(), novaSenha: novaSenhaRecuperacao }) });
-      setEmailUsuario(emailRecuperacao.trim().toLowerCase());
+      await requisicaoApi('/api/auth/reset-password', { method: 'POST', body: JSON.stringify({ email, codigo: codigoRecuperacao.trim(), novaSenha: novaSenhaRecuperacao }) });
+      // A senha antiga não pode mais abrir o app offline neste dispositivo.
+      try { await banco?.runAsync('DELETE FROM autenticacao_offline WHERE email = ? COLLATE NOCASE;', email); } catch { /* cache local é opcional */ }
+      setEmailUsuario(email);
       setSenhaUsuario('');
-      setEmailRecuperacao(''); setCodigoRecuperacao(''); setNovaSenhaRecuperacao(''); setConfirmarSenhaRecuperacao(''); setCodigoEnviado(false);
+      setEmailRecuperacao(''); setCodigoRecuperacao(''); setNovaSenhaRecuperacao(''); setConfirmarSenhaRecuperacao(''); setCodigoEnviado(false); setSegundosReenvio(0);
       navegarPara('login');
       Alert.alert('Senha redefinida', 'Sua senha foi alterada. Entre com a nova senha.');
     } catch (erro) {
       Alert.alert('Não foi possível redefinir a senha', erro instanceof Error ? erro.message : 'O código pode ter expirado ou estar incorreto.');
+    } finally {
+      setRedefinindoSenha(false);
     }
   }
 
@@ -1561,16 +1451,20 @@ export default function TelaInicial() {
     texto: string,
     acao: () => void,
     secundario = false,
+    desabilitado = false,
   ) {
     return (
       <Pressable
         onPress={acao}
+        disabled={desabilitado}
         accessibilityRole="button"
         accessibilityLabel={texto}
+        accessibilityState={{ disabled: desabilitado }}
         style={({ pressed }) => [
           estilos.botao,
           secundario && estilos.botaoSecundario,
-          pressed && estilos.pressionado,
+          desabilitado && estilos.botaoDesabilitado,
+          pressed && !desabilitado && estilos.pressionado,
         ]}
       >
         <Text
@@ -1590,7 +1484,7 @@ export default function TelaInicial() {
       <SafeAreaView
         style={[estilos.areaSegura, estilos.centralizado]}
       >
-        <ActivityIndicator size="large" color="#0877E8" />
+        <ActivityIndicator size="large" color="#075BB5" />
         <Text style={estilos.textoCarregando}>
           Carregando inventário...
         </Text>
@@ -1634,10 +1528,9 @@ export default function TelaInicial() {
               source={require('@/assets/images/login/mail.png')}
               style={estilos.loginIcone}
             />
-            <TextInput
+            <TextInput placeholderTextColor={corPlaceholder}
               style={[estilos.loginInput, temaEscuro && estilos.loginInputEscuro]}
               placeholder="seu@email.com"
-              placeholderTextColor="#8A9BB3"
               value={emailUsuario}
               onChangeText={setEmailUsuario}
               keyboardType="email-address"
@@ -1655,10 +1548,9 @@ export default function TelaInicial() {
               source={require('@/assets/images/login/lock.png')}
               style={estilos.loginIcone}
             />
-            <TextInput
+            <TextInput placeholderTextColor={corPlaceholder}
               style={[estilos.loginInput, temaEscuro && estilos.loginInputEscuro]}
               placeholder="Digite sua senha"
-              placeholderTextColor="#8A9BB3"
               value={senhaUsuario}
               onChangeText={setSenhaUsuario}
               secureTextEntry={!mostrarSenha}
@@ -1752,29 +1644,36 @@ export default function TelaInicial() {
 
         {tela === 'recuperarSenha' && (
           <View style={cartaoTema}>
-            <Text style={tituloTema}>{codigoEnviado ? 'Digite o código recebido' : 'Recuperar acesso'}</Text>
+            <Text style={estilos.passoRecuperacao}>{codigoEnviado ? 'PASSO 2 DE 2' : 'PASSO 1 DE 2'}</Text>
+            <Text style={tituloTema}>{codigoEnviado ? 'Defina a nova senha' : 'Recuperar acesso'}</Text>
             <Text style={ajudaTema}>
               {codigoEnviado
-                ? 'Enviamos um código de 6 dígitos para o e-mail informado. Ele expira em 15 minutos.'
+                ? 'Digite o código recebido por e-mail e crie uma nova senha.'
                 : 'Informe o e-mail da sua conta. Se estiver cadastrado, você receberá um código para redefinir sua senha.'}
             </Text>
             <Text style={rotuloTema}>E-mail da conta</Text>
-            <TextInput style={campoTema} value={emailRecuperacao} onChangeText={setEmailRecuperacao} placeholder="seu@email.com" keyboardType="email-address" autoCapitalize="none" autoCorrect={false} editable={!codigoEnviado} />
+            <TextInput placeholderTextColor={corPlaceholder} style={campoTema} value={emailRecuperacao} onChangeText={setEmailRecuperacao} placeholder="seu@email.com" keyboardType="email-address" autoCapitalize="none" autoCorrect={false} autoComplete="email" textContentType="emailAddress" accessibilityLabel="E-mail da conta" editable={!codigoEnviado} />
             {!codigoEnviado ? (
-              botao('Enviar código de recuperação', () => void solicitarRecuperacaoSenha())
+              botao(enviandoCodigo ? 'Enviando…' : 'Enviar código de recuperação', () => void solicitarRecuperacaoSenha(), false, enviandoCodigo)
             ) : (
               <>
+                <View style={estilos.caixaInfo}>
+                  <Text style={estilos.caixaInfoTexto}>Se o e-mail estiver cadastrado, enviamos um código de 6 dígitos válido por 15 minutos. Confira também a caixa de spam.</Text>
+                </View>
                 <Text style={rotuloTema}>Código de 6 dígitos</Text>
-                <TextInput style={campoTema} value={codigoRecuperacao} onChangeText={(v) => setCodigoRecuperacao(v.replace(/\D/g, '').slice(0, 6))} placeholder="000000" keyboardType="number-pad" maxLength={6} />
-                <Text style={rotuloTema}>Nova senha (mínimo 8 caracteres)</Text>
-                <TextInput style={campoTema} value={novaSenhaRecuperacao} onChangeText={setNovaSenhaRecuperacao} placeholder="Crie uma nova senha" secureTextEntry autoCapitalize="none" autoCorrect={false} />
-                <Text style={rotuloTema}>Confirmar nova senha</Text>
-                <TextInput style={campoTema} value={confirmarSenhaRecuperacao} onChangeText={setConfirmarSenhaRecuperacao} placeholder="Digite a nova senha novamente" secureTextEntry autoCapitalize="none" autoCorrect={false} />
-                {botao('Redefinir senha', () => void redefinirSenhaRecuperada())}
-                {botao('Enviar outro código', () => { setCodigoEnviado(false); setCodigoRecuperacao(''); }, true)}
+                <TextInput placeholderTextColor={corPlaceholder} style={[campoTema, estilos.campoCodigo]} value={codigoRecuperacao} onChangeText={(v) => setCodigoRecuperacao(v.replace(/\D/g, '').slice(0, 6))} placeholder="000000" keyboardType="number-pad" maxLength={6} textContentType="oneTimeCode" autoComplete="sms-otp" accessibilityLabel="Código de 6 dígitos" />
+                <CampoSenha rotulo="Nova senha" valor={novaSenhaRecuperacao} aoMudar={setNovaSenhaRecuperacao} placeholder="Crie uma nova senha" novo estilos={estilos} escuro={temaEscuro} corPlaceholder={corPlaceholder} />
+                <RequisitosSenha senha={novaSenhaRecuperacao} estilos={estilos} escuro={temaEscuro} />
+                <CampoSenha rotulo="Confirmar nova senha" valor={confirmarSenhaRecuperacao} aoMudar={setConfirmarSenhaRecuperacao} placeholder="Digite a nova senha novamente" novo estilos={estilos} escuro={temaEscuro} corPlaceholder={corPlaceholder} aoEnviar={() => void redefinirSenhaRecuperada()} />
+                <AvisoConfirmacao senha={novaSenhaRecuperacao} confirmacao={confirmarSenhaRecuperacao} estilos={estilos} />
+                {botao(redefinindoSenha ? 'Redefinindo…' : 'Redefinir senha', () => void redefinirSenhaRecuperada(), false, redefinindoSenha)}
+                {botao(segundosReenvio > 0 ? `Reenviar código em ${segundosReenvio}s` : 'Reenviar código', () => void solicitarRecuperacaoSenha(), true, segundosReenvio > 0 || enviandoCodigo)}
+                <Pressable onPress={usarOutroEmailRecuperacao} accessibilityRole="button" style={estilos.linkSecundario}>
+                  <Text style={estilos.linkSecundarioTexto}>Usar outro e-mail</Text>
+                </Pressable>
               </>
             )}
-            {botao('Voltar para entrar', () => { setCodigoEnviado(false); navegarPara('login'); }, true)}
+            {botao('Voltar para entrar', () => { usarOutroEmailRecuperacao(); navegarPara('login'); }, true)}
           </View>
         )}
 
@@ -1806,18 +1705,18 @@ export default function TelaInicial() {
               </View>
               {modoEquipeCadastro === 'criar' ? <>
                 <Text style={rotuloTema}>Nome da instituição *</Text>
-                <TextInput style={campoTema} placeholder="Empresa, escola ou órgão" value={nomeInstituicaoCadastro} onChangeText={setNomeInstituicaoCadastro} accessibilityLabel="Nome da instituição" />
+                <TextInput placeholderTextColor={corPlaceholder} style={campoTema} placeholder="Empresa, escola ou órgão" value={nomeInstituicaoCadastro} onChangeText={setNomeInstituicaoCadastro} accessibilityLabel="Nome da instituição" />
                 <Text style={ajudaTema}>Você será o administrador e poderá convidar até 3 pessoas.</Text>
               </> : <>
                 <Text style={rotuloTema}>Código de convite *</Text>
-                <TextInput style={campoTema} placeholder="Ex.: A1B2C3" value={codigoConviteCadastro} onChangeText={(v) => setCodigoConviteCadastro(v.toUpperCase())} autoCapitalize="characters" maxLength={6} accessibilityLabel="Código de convite" />
+                <TextInput placeholderTextColor={corPlaceholder} style={campoTema} placeholder="Ex.: A1B2C3" value={codigoConviteCadastro} onChangeText={(v) => setCodigoConviteCadastro(v.toUpperCase())} autoCapitalize="characters" maxLength={6} accessibilityLabel="Código de convite" />
                 <Text style={ajudaTema}>Peça o código ao administrador da instituição.</Text>
               </>}
             </>}
             <Text style={tituloTema}>Dados do usuário</Text>
 
             <Text style={rotuloTema}>Nome completo</Text>
-            <TextInput
+            <TextInput placeholderTextColor={corPlaceholder}
               style={campoTema}
               placeholder="Seu nome"
               value={nomeUsuario}
@@ -1826,7 +1725,7 @@ export default function TelaInicial() {
             />
 
             <Text style={rotuloTema}>E-mail</Text>
-            <TextInput
+            <TextInput placeholderTextColor={corPlaceholder}
               style={campoTema}
               placeholder="seu@email.com"
               value={emailUsuario}
@@ -1836,29 +1735,10 @@ export default function TelaInicial() {
               autoCorrect={false}
             />
 
-            <Text style={rotuloTema}>
-              Senha (mínimo 8 caracteres)
-            </Text>
-            <TextInput
-              style={campoTema}
-              placeholder="Crie uma senha"
-              value={senhaUsuario}
-              onChangeText={setSenhaUsuario}
-              secureTextEntry
-              autoCapitalize="none"
-              autoCorrect={false}
-            />
-
-            <Text style={rotuloTema}>Confirmar senha</Text>
-            <TextInput
-              style={campoTema}
-              placeholder="Digite a senha novamente"
-              value={confirmarSenha}
-              onChangeText={setConfirmarSenha}
-              secureTextEntry
-              autoCapitalize="none"
-              autoCorrect={false}
-            />
+            <CampoSenha rotulo="Senha" valor={senhaUsuario} aoMudar={setSenhaUsuario} placeholder="Crie uma senha" novo estilos={estilos} escuro={temaEscuro} corPlaceholder={corPlaceholder} />
+            <RequisitosSenha senha={senhaUsuario} estilos={estilos} escuro={temaEscuro} />
+            <CampoSenha rotulo="Confirmar senha" valor={confirmarSenha} aoMudar={setConfirmarSenha} placeholder="Digite a senha novamente" novo estilos={estilos} escuro={temaEscuro} corPlaceholder={corPlaceholder} />
+            <AvisoConfirmacao senha={senhaUsuario} confirmacao={confirmarSenha} estilos={estilos} />
 
             {botao(
               'Cadastrar conta',
@@ -1889,7 +1769,7 @@ export default function TelaInicial() {
               </Text>
             </View>
             {API_CENTRAL_ATIVA && <View style={[cartaoTema, { marginBottom: 14, borderLeftWidth: 4, borderLeftColor: pendenciasSync > 0 ? '#D97706' : '#159947' }]}>
-              <Text style={{ fontWeight: '700', color: '#173A60' }}>{sincronizando ? 'Sincronizando alterações…' : pendenciasSync > 0 ? `${pendenciasSync} alteração(ões) aguardando sincronização` : 'Dados locais preparados para uso offline'}</Text>
+              <Text style={{ fontWeight: '700', color: temaEscuro ? '#F1F5F9' : '#173A60' }}>{sincronizando ? 'Sincronizando alterações…' : pendenciasSync > 0 ? `${pendenciasSync} alteração(ões) aguardando sincronização` : 'Dados locais preparados para uso offline'}</Text>
               <Text style={ajudaTema}>O inventário já sincronizado fica disponível neste dispositivo. Alterações offline serão enviadas automaticamente quando a conexão voltar.</Text>
               <Pressable onPress={() => void sincronizarFila()} style={{ paddingVertical: 8 }}><Text style={estilos.linkAzul}>Sincronizar agora</Text></Pressable>
             </View>}
@@ -1909,7 +1789,7 @@ export default function TelaInicial() {
               <View style={[cartaoTema, estilos.cartaoResumo, estilos.resumoAlerta]}>
                 <Text style={estilos.resumoIcone}>⚠</Text>
                 <Text style={rotuloTema}>Vencimentos próximos</Text>
-                <Text style={[estilos.numero, { color: '#B96B08' }]}>{equipamentos.filter((item) => item.tipo === 'Locado' && vencimentoStatus(item.vencimento) !== 'Vigente').length}</Text>
+                <Text style={[estilos.numero, { color: temaEscuro ? '#F5C26B' : '#94560A' }]}>{equipamentos.filter((item) => item.tipo === 'Locado' && vencimentoStatus(item.vencimento) !== 'Vigente').length}</Text>
               </View>
               <View style={[cartaoTema, estilos.cartaoResumo, estilos.resumoAzulClaro]}>
                 <Text style={estilos.resumoIcone}>♙</Text>
@@ -1923,7 +1803,7 @@ export default function TelaInicial() {
             </View>
             {equipamentos.filter((item) => item.tipo === 'Locado').slice(0, 3).map((item) => (
               <Pressable key={`vence-${item.id}`} style={[estilos.vencimentoCard, temaEscuro && estilos.vencimentoCardEscuro]} onPress={() => { setEquipamentoSelecionado(item); navegarPara('detalhes'); }}>
-                <View style={estilos.vencimentoIcone}><Text style={{ color: '#0968C7', fontSize: 17 }}>▣</Text></View>
+                <View style={estilos.vencimentoIcone}><Text style={{ color: temaEscuro ? '#8FC5FF' : '#075BB5', fontSize: 17 }}>▣</Text></View>
                 <View style={{ flex: 1 }}><Text style={[estilos.tituloEquipamento, temaEscuro && estilos.textoClaro]}>{item.hostname}</Text><Text style={ajudaTema}>{item.responsavel || 'Sem responsável'} · {item.vencimento || 'Sem vencimento'}</Text></View>
                 <View style={[estilos.statusPill, vencimentoStatus(item.vencimento) === 'Vencido' ? estilos.statusVencido : vencimentoStatus(item.vencimento) === 'Atenção' ? estilos.statusAtencao : estilos.statusVigente]}><Text style={estilos.statusPillTexto}>{vencimentoStatus(item.vencimento)}</Text></View>
               </Pressable>
@@ -1945,7 +1825,7 @@ export default function TelaInicial() {
             <Text style={rotuloTema}>
               Hostname do computador *
             </Text>
-            <TextInput
+            <TextInput placeholderTextColor={corPlaceholder}
               style={campoTema}
               placeholder="Ex.: PC-FINANCEIRO-01"
               autoCapitalize="characters"
@@ -1957,7 +1837,7 @@ export default function TelaInicial() {
             <Text style={rotuloTema}>
               Número de série do desktop *
             </Text>
-            <TextInput
+            <TextInput placeholderTextColor={corPlaceholder}
               style={campoTema}
               placeholder="Ex.: SN-DESKTOP-001"
               autoCapitalize="characters"
@@ -1967,7 +1847,7 @@ export default function TelaInicial() {
             />
 
             <Text style={rotuloTema}>Responsável *</Text>
-            <TextInput
+            <TextInput placeholderTextColor={corPlaceholder}
               style={campoTema}
               placeholder="Nome do responsável"
               value={responsavel}
@@ -2019,7 +1899,7 @@ export default function TelaInicial() {
               </Pressable>
             </View>
             <Text style={rotuloTema}>Localização do equipamento *</Text>
-            <TextInput
+            <TextInput placeholderTextColor={corPlaceholder}
               style={campoTema}
               placeholder="Ex.: Laboratório de informática"
               value={localizacao}
@@ -2030,7 +1910,7 @@ export default function TelaInicial() {
             {tipo === 'Locado' && (
               <>
                 <Text style={rotuloTema}>Empresa locadora *</Text>
-                <TextInput
+                <TextInput placeholderTextColor={corPlaceholder}
                   style={campoTema}
                   placeholder="Nome da empresa responsável"
                   value={empresaLocadora}
@@ -2055,7 +1935,7 @@ export default function TelaInicial() {
 
             {monitores.map((numeroSerie, indice) => (
               <View key={indice} style={estilos.linhaMonitor}>
-                <TextInput
+                <TextInput placeholderTextColor={corPlaceholder}
                   style={estilos.campoMonitor}
                   placeholder={`Série do monitor ${indice + 1}`}
                   autoCapitalize="characters"
@@ -2090,7 +1970,7 @@ export default function TelaInicial() {
                 <Text style={rotuloTema}>
                   Vencimento do contrato *
                 </Text>
-                <TextInput
+                <TextInput placeholderTextColor={corPlaceholder}
                   style={campoTema}
                   placeholder="DD/MM/AAAA"
                   keyboardType="numbers-and-punctuation"
@@ -2245,7 +2125,7 @@ export default function TelaInicial() {
                 </Pressable>
               </View>
             ))}
-            <View style={[cartaoTema, { backgroundColor: '#FFF8E8' }]}>
+            <View style={[cartaoTema, { backgroundColor: temaEscuro ? '#382F24' : '#FFF8E8' }]}>
               <Text style={rotuloTema}>Observação sobre esta versão</Text>
               <Text style={ajudaTema}>Os relatórios consultam a fonte ativa do TechTag. Com EXPO_PUBLIC_API_URL configurada, os arquivos são gerados a partir dos dados do PostgreSQL central; sem essa configuração, a versão de desenvolvimento usa o SQLite local.</Text>
             </View>
@@ -2263,14 +2143,14 @@ export default function TelaInicial() {
                 <Text style={ajudaTema}>Gerencie a vigência dos contratos e consulte os equipamentos alugados em áreas separadas.</Text>
               </View>
               <View style={estilos.contratosResumoLinha}>
-                <View style={[estilos.contratoResumoCard, { backgroundColor: '#EAF3FF' }]}>
+                <View style={[estilos.contratoResumoCard, { backgroundColor: temaEscuro ? '#1F3047' : '#EAF3FF' }]}>
                   <Text style={estilos.contratoResumoNumero}>{contratos.length}</Text><Text style={estilos.contratoResumoLegenda}>Contratos</Text>
                 </View>
-                <View style={[estilos.contratoResumoCard, { backgroundColor: '#FFF0F0' }]}>
-                  <Text style={[estilos.contratoResumoNumero, { color: '#C62828' }]}>{vencidos.length}</Text><Text style={estilos.contratoResumoLegenda}>Vencidos</Text>
+                <View style={[estilos.contratoResumoCard, { backgroundColor: temaEscuro ? '#3A2326' : '#FFF0F0' }]}>
+                  <Text style={[estilos.contratoResumoNumero, { color: temaEscuro ? '#FF9C93' : '#C62828' }]}>{vencidos.length}</Text><Text style={estilos.contratoResumoLegenda}>Vencidos</Text>
                 </View>
-                <View style={[estilos.contratoResumoCard, { backgroundColor: '#FFF7E5' }]}>
-                  <Text style={[estilos.contratoResumoNumero, { color: '#A66A00' }]}>{atencao.length}</Text><Text style={estilos.contratoResumoLegenda}>Vencem em 30 dias</Text>
+                <View style={[estilos.contratoResumoCard, { backgroundColor: temaEscuro ? '#382F24' : '#FFF7E5' }]}>
+                  <Text style={[estilos.contratoResumoNumero, { color: temaEscuro ? '#F5C26B' : '#8A5700' }]}>{atencao.length}</Text><Text style={estilos.contratoResumoLegenda}>Vencem em 30 dias</Text>
                 </View>
               </View>
               <View style={[estilos.contratosAbas, temaEscuro && estilos.contratosAbasEscuro]}>
@@ -2292,15 +2172,15 @@ export default function TelaInicial() {
                     <View style={cartaoTema}>
                       <Text style={tituloTema}>{contratoEditandoId ? 'Editar contrato' : 'Cadastrar contrato'}</Text>
                       <Text style={rotuloTema}>Fornecedor *</Text>
-                      <TextInput style={campoTema} value={contratoFornecedor} onChangeText={setContratoFornecedor} placeholder="Nome da empresa fornecedora" />
+                      <TextInput placeholderTextColor={corPlaceholder} style={campoTema} value={contratoFornecedor} onChangeText={setContratoFornecedor} placeholder="Nome da empresa fornecedora" />
                       <Text style={rotuloTema}>Número do contrato *</Text>
-                      <TextInput style={campoTema} value={contratoNumero} onChangeText={setContratoNumero} placeholder="Ex.: CT-2026-001" autoCapitalize="characters" />
+                      <TextInput placeholderTextColor={corPlaceholder} style={campoTema} value={contratoNumero} onChangeText={setContratoNumero} placeholder="Ex.: CT-2026-001" autoCapitalize="characters" />
                       <Text style={rotuloTema}>Data de início * (DD/MM/AAAA)</Text>
-                      <TextInput style={campoTema} value={contratoInicio} onChangeText={setContratoInicio} placeholder="01/01/2026" keyboardType="numbers-and-punctuation" />
+                      <TextInput placeholderTextColor={corPlaceholder} style={campoTema} value={contratoInicio} onChangeText={setContratoInicio} placeholder="01/01/2026" keyboardType="numbers-and-punctuation" />
                       <Text style={rotuloTema}>Data de vencimento * (DD/MM/AAAA)</Text>
-                      <TextInput style={campoTema} value={contratoVencimento} onChangeText={setContratoVencimento} placeholder="31/12/2026" keyboardType="numbers-and-punctuation" />
+                      <TextInput placeholderTextColor={corPlaceholder} style={campoTema} value={contratoVencimento} onChangeText={setContratoVencimento} placeholder="31/12/2026" keyboardType="numbers-and-punctuation" />
                       <Text style={rotuloTema}>Observações</Text>
-                      <TextInput style={[campoTema, estilos.contratoObservacoesCampo]} value={contratoObservacoes} onChangeText={setContratoObservacoes} placeholder="Serviços, equipamentos cobertos, condições..." multiline textAlignVertical="top" />
+                      <TextInput placeholderTextColor={corPlaceholder} style={[campoTema, estilos.contratoObservacoesCampo]} value={contratoObservacoes} onChangeText={setContratoObservacoes} placeholder="Serviços, equipamentos cobertos, condições..." multiline textAlignVertical="top" />
                       {botao(contratoEditandoId ? 'Salvar alterações' : 'Cadastrar contrato', () => void salvarContrato())}
                       {botao('Cancelar', limparFormularioContrato, true)}
                     </View>
@@ -2313,8 +2193,8 @@ export default function TelaInicial() {
                     </View>
                   ) : contratos.map((item) => {
                     const status = vencimentoStatus(dataApiParaTela(item.data_vencimento));
-                    const cor = status === 'Vencido' ? '#C62828' : status === 'Atenção' ? '#A66A00' : '#16804A';
-                    const fundo = status === 'Vencido' ? '#FFE4E4' : status === 'Atenção' ? '#FFF0CC' : '#DDF7E8';
+                    const cor = status === 'Vencido' ? (temaEscuro ? '#FF9C93' : '#C62828') : status === 'Atenção' ? (temaEscuro ? '#F5C26B' : '#8A5700') : (temaEscuro ? '#7FDCA6' : '#11693C');
+                    const fundo = status === 'Vencido' ? (temaEscuro ? '#4B2323' : '#FFE4E4') : status === 'Atenção' ? (temaEscuro ? '#4A3A17' : '#FFF0CC') : (temaEscuro ? '#173B2A' : '#DDF7E8');
                     return (
                       <View
                         key={item.id}
@@ -2342,7 +2222,7 @@ export default function TelaInicial() {
                         {!!item.observacoes && <Text style={[estilos.contratoObservacoes, temaEscuro && estilos.contratoObservacoesEscuro]}>{item.observacoes}</Text>}
                         <View style={estilos.contratoAcoes}>
                           <Pressable style={estilos.contratoAcaoBotao} onPress={() => iniciarEdicaoContrato(item)}><Text style={estilos.contratoAcaoTexto}>Editar</Text></Pressable>
-                          {isAdmin && <Pressable style={[estilos.contratoAcaoBotao, estilos.contratoAcaoExcluir]} onPress={() => excluirContrato(item)}><Text style={[estilos.contratoAcaoTexto, { color: '#B42318' }]}>Excluir</Text></Pressable>}
+                          {isAdmin && <Pressable style={[estilos.contratoAcaoBotao, estilos.contratoAcaoExcluir]} onPress={() => excluirContrato(item)}><Text style={[estilos.contratoAcaoTexto, { color: temaEscuro ? '#FF9C93' : '#B42318' }]}>Excluir</Text></Pressable>}
                         </View>
                       </View>
                     );
@@ -2360,8 +2240,8 @@ export default function TelaInicial() {
                     </View>
                   ) : locados.map((item) => {
                     const status = vencimentoStatus(item.vencimento);
-                    const cor = status === 'Vencido' ? '#C62828' : status === 'Atenção' ? '#A66A00' : '#16804A';
-                    const fundo = status === 'Vencido' ? '#FFE4E4' : status === 'Atenção' ? '#FFF0CC' : '#DDF7E8';
+                    const cor = status === 'Vencido' ? (temaEscuro ? '#FF9C93' : '#C62828') : status === 'Atenção' ? (temaEscuro ? '#F5C26B' : '#8A5700') : (temaEscuro ? '#7FDCA6' : '#11693C');
+                    const fundo = status === 'Vencido' ? (temaEscuro ? '#4B2323' : '#FFE4E4') : status === 'Atenção' ? (temaEscuro ? '#4A3A17' : '#FFF0CC') : (temaEscuro ? '#173B2A' : '#DDF7E8');
                     return (
                       <Pressable key={item.id} style={estilos.contratoCard} onPress={() => { setEquipamentoSelecionado(item); navegarPara('detalhes'); }} accessibilityRole="button" accessibilityLabel={`Abrir locação ${item.hostname}`}>
                         <View style={estilos.contratoCardTopo}>
@@ -2399,8 +2279,8 @@ export default function TelaInicial() {
             <Text style={tituloTema}>Histórico e ocorrências</Text>
             {equipamentoSelecionado && <View style={cartaoTema}>
               <Text style={rotuloTema}>Equipamento selecionado: {equipamentoSelecionado.hostname}</Text>
-              <Text style={rotuloTema}>Título *</Text><TextInput style={campoTema} placeholder="Ex.: Limpeza preventiva" value={tituloEvento} onChangeText={setTituloEvento} />
-              <Text style={rotuloTema}>Descrição</Text><TextInput style={[campoTema, { minHeight: 90 }]} multiline placeholder="Descreva o serviço realizado" value={descricaoEvento} onChangeText={setDescricaoEvento} />
+              <Text style={rotuloTema}>Título *</Text><TextInput placeholderTextColor={corPlaceholder} style={campoTema} placeholder="Ex.: Limpeza preventiva" value={tituloEvento} onChangeText={setTituloEvento} />
+              <Text style={rotuloTema}>Descrição</Text><TextInput placeholderTextColor={corPlaceholder} style={[campoTema, { minHeight: 90 }]} multiline placeholder="Descreva o serviço realizado" value={descricaoEvento} onChangeText={setDescricaoEvento} />
               {botao('Salvar ocorrência', () => void salvarOcorrencia())}
             </View>}
             {eventos.filter((evento) => !equipamentoSelecionado || evento.equipamento_id === equipamentoSelecionado.id).map((evento) => <View key={evento.id} style={cartaoTema}>
@@ -2415,14 +2295,14 @@ export default function TelaInicial() {
             <View style={[estilos.destaque, temaEscuro && estilos.destaqueEscuro]}>
               <Text style={[estilos.textoDestaque, temaEscuro && estilos.textoClaro]}>{nomeInstituicaoAtual}</Text>
               <Text style={[estilos.textoDescricao, temaEscuro && estilos.textoClaro]}>Inventário compartilhado • {membrosEquipe.length}/4 membros</Text>
-              <View style={[estilos.statusEquipe, { backgroundColor: '#E4F4EA' }]}><Text style={{ color: '#176B3A', fontWeight: '700' }}>Seu perfil: {isAdmin ? 'Administrador' : 'Membro'}</Text></View>
+              <View style={[estilos.statusEquipe, { backgroundColor: temaEscuro ? '#173B2A' : '#E4F4EA' }]}><Text style={{ color: temaEscuro ? '#7FDCA6' : '#176B3A', fontWeight: '700' }}>Seu perfil: {isAdmin ? 'Administrador' : 'Membro'}</Text></View>
             </View>
             <Text style={tituloTema}>Membros da instituição</Text>
             {membrosEquipe.map((membro) => (
               <View key={membro.id} style={[cartaoTema, estilos.membroLinha]}>
                 <View style={estilos.menuAvatar}><Text style={estilos.menuAvatarTexto}>{membro.nome.trim().charAt(0).toUpperCase()}</Text></View>
                 <View style={{ flex: 1 }}><Text style={[estilos.tituloEquipamento, temaEscuro && estilos.textoClaro]}>{membro.nome}</Text><Text style={ajudaTema}>{membro.email}</Text><Text style={estilos.badgePapel}>{membro.papel === 'admin' ? 'Administrador' : 'Membro'}</Text></View>
-                {isAdmin && membro.papel !== 'admin' && <Pressable style={estilos.botaoAcao} onPress={() => removerMembro(membro)}><Text style={[estilos.textoAcao, { color: '#B42318' }]}>Remover</Text></Pressable>}
+                {isAdmin && membro.papel !== 'admin' && <Pressable style={estilos.botaoAcao} onPress={() => removerMembro(membro)}><Text style={[estilos.textoAcao, { color: temaEscuro ? '#FF9C93' : '#B42318' }]}>Remover</Text></Pressable>}
               </View>
             ))}
             {isAdmin && <View style={cartaoTema}>
@@ -2455,22 +2335,21 @@ export default function TelaInicial() {
             <View style={cartaoTema}>
               <Text style={tituloTema}>Dados pessoais</Text>
               <Text style={rotuloTema}>Nome completo</Text>
-              <TextInput style={campoTema} value={nomePerfil} onChangeText={setNomePerfil} placeholder="Seu nome" autoCapitalize="words" />
+              <TextInput placeholderTextColor={corPlaceholder} style={campoTema} value={nomePerfil} onChangeText={setNomePerfil} placeholder="Seu nome" autoCapitalize="words" />
               <Text style={rotuloTema}>E-mail</Text>
-              <TextInput style={campoTema} value={emailPerfil} onChangeText={setEmailPerfil} placeholder="seu@email.com" keyboardType="email-address" autoCapitalize="none" />
+              <TextInput placeholderTextColor={corPlaceholder} style={campoTema} value={emailPerfil} onChangeText={setEmailPerfil} placeholder="seu@email.com" keyboardType="email-address" autoCapitalize="none" />
               {botao('Salvar alterações', () => void salvarPerfil())}
             </View>
 
             <View style={cartaoTema}>
               <Text style={tituloTema}>Segurança da conta</Text>
-              <Text style={ajudaTema}>Use sua senha atual para definir uma nova. A senha deve ter pelo menos 8 caracteres.</Text>
-              <Text style={rotuloTema}>Senha atual</Text>
-              <TextInput style={campoTema} value={senhaAtual} onChangeText={setSenhaAtual} placeholder="Digite a senha atual" secureTextEntry autoCapitalize="none" autoCorrect={false} />
-              <Text style={rotuloTema}>Nova senha</Text>
-              <TextInput style={campoTema} value={novaSenha} onChangeText={setNovaSenha} placeholder="Mínimo de 8 caracteres" secureTextEntry autoCapitalize="none" autoCorrect={false} />
-              <Text style={rotuloTema}>Confirmar nova senha</Text>
-              <TextInput style={campoTema} value={confirmarNovaSenha} onChangeText={setConfirmarNovaSenha} placeholder="Repita a nova senha" secureTextEntry autoCapitalize="none" autoCorrect={false} />
-              {botao('Alterar senha', () => void alterarSenhaUsuario())}
+              <Text style={ajudaTema}>Informe a senha atual para definir uma nova. A nova senha precisa ter pelo menos 8 caracteres, com letras e números.{API_CENTRAL_ATIVA ? ' Depois da alteração, os outros dispositivos precisarão entrar novamente.' : ''}</Text>
+              <CampoSenha rotulo="Senha atual" valor={senhaAtual} aoMudar={setSenhaAtual} placeholder="Digite a senha atual" estilos={estilos} escuro={temaEscuro} corPlaceholder={corPlaceholder} />
+              <CampoSenha rotulo="Nova senha" valor={novaSenha} aoMudar={setNovaSenha} placeholder="Crie a nova senha" novo estilos={estilos} escuro={temaEscuro} corPlaceholder={corPlaceholder} />
+              <RequisitosSenha senha={novaSenha} estilos={estilos} escuro={temaEscuro} />
+              <CampoSenha rotulo="Confirmar nova senha" valor={confirmarNovaSenha} aoMudar={setConfirmarNovaSenha} placeholder="Repita a nova senha" novo estilos={estilos} escuro={temaEscuro} corPlaceholder={corPlaceholder} aoEnviar={() => void alterarSenhaUsuario()} />
+              <AvisoConfirmacao senha={novaSenha} confirmacao={confirmarNovaSenha} estilos={estilos} />
+              {botao(alterandoSenha ? 'Alterando…' : 'Alterar senha', () => void alterarSenhaUsuario(), false, alterandoSenha)}
             </View>
             <View style={cartaoTema}>
               <Text style={tituloTema}>Aparência</Text>
@@ -2508,7 +2387,7 @@ export default function TelaInicial() {
         {usuarioLogado && tela === 'lista' && (
           <>
             <Text style={tituloTema}>Inventário</Text>
-            <TextInput
+            <TextInput placeholderTextColor={corPlaceholder}
               style={campoTema}
               placeholder="Buscar por hostname, série ou responsável"
               value={busca}
@@ -2627,11 +2506,11 @@ export default function TelaInicial() {
             {menuItem('◷', 'Histórico e ocorrências', () => { setMenuAberto(false); navegarPara('historico'); }, false, temaEscuro)}
             {menuItem('⇩', 'Relatórios e exportações', () => { setMenuAberto(false); navegarPara('relatorios'); }, false, temaEscuro)}
             {menuItem('♙', 'Responsáveis', () => { setMenuAberto(false); navegarPara('responsaveis'); }, false, temaEscuro)}
-            {tipoInstituicaoAtual === 'profissional' && menuItem('♧', 'Minha equipe', () => { setMenuAberto(false); navegarPara('equipe'); })}
+            {tipoInstituicaoAtual === 'profissional' && menuItem('♧', 'Minha equipe', () => { setMenuAberto(false); navegarPara('equipe'); }, false, temaEscuro)}
             <View style={estilos.menuDivisor} />
             <Text style={[estilos.menuGrupo, temaEscuro && estilos.textoClaro]}>CONTA</Text>
-            {menuItem('◎', 'Meu perfil', () => { setMenuAberto(false); navegarPara('perfil'); })}
-            {menuItem('↪', 'Sair da conta', () => Alert.alert('Sair da conta?', 'Você poderá entrar novamente com seu e-mail e senha.', [{ text: 'Cancelar', style: 'cancel' }, { text: 'Sair', style: 'destructive', onPress: () => { setMenuAberto(false); sairUsuario(); } }]), true)}
+            {menuItem('◎', 'Meu perfil', () => { setMenuAberto(false); navegarPara('perfil'); }, false, temaEscuro)}
+            {menuItem('↪', 'Sair da conta', () => Alert.alert('Sair da conta?', 'Você poderá entrar novamente com seu e-mail e senha.', [{ text: 'Cancelar', style: 'cancel' }, { text: 'Sair', style: 'destructive', onPress: () => { setMenuAberto(false); sairUsuario(); } }]), true, temaEscuro)}
             <Text style={estilos.menuVersao}>TechTag · Inventário de ativos de TI</Text>
           </View>
         </View>
@@ -2688,6 +2567,7 @@ function menuItem(
   perigo = false,
   temaEscuro = false,
 ) {
+  const estilos = temaEscuro ? estilosEscuros : estilosClaros;
   return (
     <Pressable
       key={titulo}
@@ -2698,7 +2578,7 @@ function menuItem(
       <Text
         style={[
           estilos.menuItemIcone,
-          perigo && { color: '#B42318' },
+          perigo && { color: temaEscuro ? '#FF9C93' : '#B42318' },
         ]}
       >
         {icone}
@@ -2707,7 +2587,7 @@ function menuItem(
       <Text
         style={[
           estilos.menuItemTexto,
-          perigo && { color: '#B42318' },
+          perigo && { color: temaEscuro ? '#FF9C93' : '#B42318' },
         ]}
       >
         {titulo}
@@ -2724,40 +2604,4 @@ function menuItem(
     </Pressable>
   );
 }
-
-function vencimentoStatus(data: string): 'Vigente' | 'Atenção' | 'Vencido' {
-  const match = data.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
-
-  if (!match) return 'Atenção';
-
-  const dia = Number(match[1]);
-  const mes = Number(match[2]);
-  const ano = Number(match[3]);
-
-  const vencimento = new Date(ano, mes - 1, dia);
-
-  // Verifica se a data realmente existe.
-  if (
-    vencimento.getFullYear() !== ano ||
-    vencimento.getMonth() !== mes - 1 ||
-    vencimento.getDate() !== dia
-  ) {
-    return 'Atenção';
-  }
-
-  vencimento.setHours(23, 59, 59, 999);
-
-  const hoje = new Date();
-  hoje.setHours(0, 0, 0, 0);
-
-  const dias = Math.ceil(
-    (vencimento.getTime() - hoje.getTime()) / 86400000
-  );
-
-  if (dias < 0) return 'Vencido';
-  if (dias <= 30) return 'Atenção';
-
-  return 'Vigente';
-}
-
 

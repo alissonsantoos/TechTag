@@ -23,7 +23,8 @@ CREATE TABLE IF NOT EXISTS usuarios (
     papel TEXT NOT NULL DEFAULT 'admin' CHECK (papel IN ('admin', 'membro')),
     ativo BOOLEAN NOT NULL DEFAULT TRUE,
     criado_em TIMESTAMPTZ NOT NULL DEFAULT now(),
-    atualizado_em TIMESTAMPTZ NOT NULL DEFAULT now()
+    atualizado_em TIMESTAMPTZ NOT NULL DEFAULT now(),
+    senha_alterada_em TIMESTAMPTZ
 );
 
 CREATE INDEX IF NOT EXISTS idx_usuarios_instituicao ON usuarios (instituicao_id);
@@ -149,3 +150,5 @@ CREATE TABLE IF NOT EXISTS recuperacao_senhas (
     criado_em TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_recuperacao_senhas_email ON recuperacao_senhas(email, expira_em);
+ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS senha_alterada_em TIMESTAMPTZ;
+ALTER TABLE recuperacao_senhas ADD COLUMN IF NOT EXISTS tentativas INT NOT NULL DEFAULT 0;
