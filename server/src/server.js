@@ -50,6 +50,9 @@ catch (e) {
   temSenhaAlterada = false;
   console.warn('AVISO: não foi possível criar usuarios.senha_alterada_em (' + e.message + '). Rode como dono do banco: ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS senha_alterada_em TIMESTAMPTZ;');
 }
+// Tipo do equipamento (Desktop, Notebook...) usado nas telas de cadastro e detalhes.
+try { await pool.query("ALTER TABLE equipamentos ADD COLUMN IF NOT EXISTS tipo_equipamento TEXT NOT NULL DEFAULT 'Desktop'"); }
+catch (e) { console.warn('AVISO: não foi possível criar equipamentos.tipo_equipamento (' + e.message + '). Rode como dono do banco: ALTER TABLE equipamentos ADD COLUMN IF NOT EXISTS tipo_equipamento TEXT NOT NULL DEFAULT \'Desktop\';'); }
 const SET_SENHA_ALTERADA = temSenhaAlterada ? 'senha_alterada_em=now(), ' : '';
 if (process.env.TRUST_PROXY === 'true') app.set('trust proxy', 1);
 
@@ -249,6 +252,7 @@ const resources = {
       'patrimonio',
       'marca',
       'modelo',
+      'tipo_equipamento',
       'serie',
       'tipo',
       'status',

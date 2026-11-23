@@ -75,6 +75,7 @@ CREATE TABLE IF NOT EXISTS equipamentos (
   patrimonio TEXT NOT NULL DEFAULT '',
   marca TEXT NOT NULL DEFAULT '',
   modelo TEXT NOT NULL DEFAULT '',
+  tipo_equipamento TEXT NOT NULL DEFAULT 'Desktop',
   serie TEXT NOT NULL DEFAULT '',
   tipo TEXT NOT NULL CHECK (tipo IN ('Proprio','Locado')),
   status TEXT NOT NULL DEFAULT 'em_uso' CHECK (status IN ('em_uso','estoque','manutencao')),
@@ -152,3 +153,5 @@ CREATE TABLE IF NOT EXISTS recuperacao_senhas (
 CREATE INDEX IF NOT EXISTS idx_recuperacao_senhas_email ON recuperacao_senhas(email, expira_em);
 ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS senha_alterada_em TIMESTAMPTZ;
 ALTER TABLE recuperacao_senhas ADD COLUMN IF NOT EXISTS tentativas INT NOT NULL DEFAULT 0;
+
+ALTER TABLE equipamentos ADD COLUMN IF NOT EXISTS tipo_equipamento TEXT NOT NULL DEFAULT 'Desktop';
