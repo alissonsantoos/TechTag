@@ -108,4 +108,6 @@ Consulte a pasta [`docs/`](docs/) para instruções técnicas, estrutura do proj
 
 ---
 
-**TechTag — Inventário e Gestão de Ativos de TI.**
+**TechTag — Inventário e Gestão de Ativos de https://expo.dev/accounts/alisson_k/projects/TechTag/builds/777ffd2d-f194-4ca1-af53-b5c3989aa486
+
+
