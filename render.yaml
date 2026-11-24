@@ -1,0 +1,28 @@
+# Deploy da API do TechTag no Render (Blueprint). As variáveis marcadas sync:false são preenchidas no painel do Render.
+services:
+  - type: web
+    name: techtag-api
+    runtime: node
+    plan: free
+    rootDir: server
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      - key: PG_SSL
+        value: "true"
+      - key: TRUST_PROXY
+        value: "true"
+      - key: CORS_ORIGIN
+        value: "*"
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        value: "TechTag <onboarding@resend.dev>"
+

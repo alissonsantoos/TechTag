@@ -1,0 +1,51 @@
+# API do TechTag e Supabase
+
+## Rotas da API (`server/src/server.js`) - 27 no total
+Todas, exceto `/health`, `register`, `login`, `forgot-password` e `reset-password`, exigem login (token JWT). Cada usuário só enxerga os dados da própria instituição.
+
+| Grupo | Rota | O que faz |
+|---|---|---|
+| Saúde (1) | `GET /health` | Mostra se a API e o banco estão conectados |
+| Conta (7) | `POST /api/auth/register` | Cria conta individual, instituição nova ou entrada por convite |
+| | `POST /api/auth/login` | Entra com e-mail e senha e devolve o token |
+| | `GET /api/auth/me` | Dados do usuário logado e da instituição |
+| | `PATCH /api/auth/me` | Edita nome e e-mail do perfil |
+| | `POST /api/auth/change-password` | Troca a senha (exige a senha atual) |
+| | `POST /api/auth/forgot-password` | Envia o código de recuperação por e-mail |
+| | `POST /api/auth/reset-password` | Valida o código e define a nova senha |
+| Equipamentos (4) | `GET/POST /api/equipamentos`, `PATCH/DELETE /api/equipamentos/:id` | Listar, cadastrar, editar e excluir (excluir só admin) |
+| Contratos (4) | `GET/POST /api/contratos`, `PATCH/DELETE /api/contratos/:id` | Idem, para contratos de locação |
+| Responsáveis (4) | `GET/POST /api/responsaveis`, `PATCH/DELETE /api/responsaveis/:id` | Idem, para responsáveis |
+| Histórico (4) | `GET/POST /api/historico` (+ `PATCH`/`DELETE`) | Listar e registrar eventos; editar e excluir são bloqueados (405) |
+| Equipe (3) | `GET /api/equipe` | Lista os membros da instituição (conta profissional) |
+| | `DELETE /api/equipe/:id` | Admin remove um membro |
+| | `POST /api/equipe/sair` | Membro sai da equipe |
+
+## Rodar com Supabase
+O Supabase é um PostgreSQL hospedado: o projeto continua usando a API do `server/`, só troca o banco.
+
+1. Em supabase.com, crie um projeto e guarde a **senha do banco**.
+2. Em **SQL Editor**, cole o conteúdo de `server/sql/supabase.sql` e execute (cria as tabelas e ativa o RLS).
+3. Clique em **Connect** e copie a string do **Session pooler** (funciona em IPv4), no formato
+   `postgresql://postgres.<ref>:<SENHA>@aws-0-<regiao>.pooler.supabase.com:5432/postgres`.
+4. Em `server/.env` (copie de `.env.example`):
+```
+DATABASE_URL=<a string do passo 3>
+PG_SSL=true
+JWT_SECRET=<texto aleatório com 32+ caracteres>
+PORT=3333
+```
+5. Na pasta `server`: `npm install` e `npm start`. Abra `http://localhost:3333/health`, que deve mostrar o banco conectado.
+6. No `.env` do app: `EXPO_PUBLIC_API_URL=http://<IP-do-seu-PC>:3333` (celular e PC na mesma rede; não use `localhost`).
+7. Reinicie com `npx expo start -c`. No Supabase, vá em **Table Editor** para ver os dados cadastrados.
+
+Para a recuperação de senha por e-mail com a API, configure `RESEND_API_KEY` e `EMAIL_FROM` no `server/.env`.
+
+## Colocar no ar para a apresentação (APK)
+O endereço da API é gravado dentro do APK na hora do build (`EXPO_PUBLIC_API_URL`). Por isso, depois de publicar a API, é preciso gerar o APK de novo. Use uma URL **https** (APK de produção bloqueia http).
+
+1. **Supabase:** siga os passos acima (SQL + Session pooler).
+2. **Render (render.com):** New > Blueprint > selecione o repositório do GitHub (usa o `render.yaml`). Preencha `DATABASE_URL` (string do Supabase) e, se quiser e-mail, `RESEND_API_KEY`. Quando terminar, teste `https://<seu-servico>.onrender.com/health`.
+3. **APK:** edite a URL em `eas.json` e rode `eas build -p android --profile preview`. Instale o APK novo.
+4. As contas do modo local não existem no banco central: crie uma conta nova no APK.
+5. Antes de apresentar, abra a URL `/health` para acordar a API (no plano gratuito ela dorme e a primeira chamada leva ~1 min).
