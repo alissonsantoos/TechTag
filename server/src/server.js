@@ -53,6 +53,11 @@ catch (e) {
 // Tipo do equipamento (Desktop, Notebook...) usado nas telas de cadastro e detalhes.
 try { await pool.query("ALTER TABLE equipamentos ADD COLUMN IF NOT EXISTS tipo_equipamento TEXT NOT NULL DEFAULT 'Desktop'"); }
 catch (e) { console.warn('AVISO: não foi possível criar equipamentos.tipo_equipamento (' + e.message + '). Rode como dono do banco: ALTER TABLE equipamentos ADD COLUMN IF NOT EXISTS tipo_equipamento TEXT NOT NULL DEFAULT \'Desktop\';'); }
+// Status do equipamento agora inclui "baixado": recria a restrição CHECK de bancos criados antes desta versão.
+try {
+  await pool.query('ALTER TABLE equipamentos DROP CONSTRAINT IF EXISTS equipamentos_status_check');
+  await pool.query("ALTER TABLE equipamentos ADD CONSTRAINT equipamentos_status_check CHECK (status IN ('em_uso','estoque','manutencao','baixado'))");
+} catch (e) { console.warn('AVISO: não foi possível atualizar equipamentos_status_check (' + e.message + ').'); }
 const SET_SENHA_ALTERADA = temSenhaAlterada ? 'senha_alterada_em=now(), ' : '';
 if (process.env.TRUST_PROXY === 'true') app.set('trust proxy', 1);
 
@@ -161,21 +166,9 @@ app.post('/api/auth/login', asyncRoute(async (req, res) => {
 app.get('/api/auth/me', auth, (req, res) => { const u = req.user; res.json({ usuario: { id: u.id, nome: u.nome, email: u.email, papel: u.papel }, instituicao: { id: u.instituicao_id, nome: u.instituicao_nome, tipo: u.instituicao_tipo, limite_usuarios: u.limite_usuarios, codigo_convite: u.codigo_convite } }); });
 app.patch('/api/auth/me', auth, asyncRoute(async (req, res) => { const input = z.object({ nome: z.string().trim().min(2).max(120), email: z.string().trim().email().max(254) }).parse(req.body); const q = await pool.query('UPDATE usuarios SET nome=$1,email=$2 WHERE id=$3 RETURNING id,nome,email,papel', [input.nome, input.email.toLowerCase(), req.user.id]); res.json({ usuario: q.rows[0] }); }));
 
-app.post('/api/auth/change-password', auth, asyncRoute(async (req, res) => {
-  const input = z.object({ senhaAtual: z.string().min(1, 'Informe a senha atual.').max(128), novaSenha: senhaNova }).parse(req.body);
-  const espera = limitar(`chpwd:${req.user.id}`, 10, 15 * 60_000);
-  if (espera) return bloquear(res, espera);
-  if (input.novaSenha === input.senhaAtual) return res.status(400).json({ erro: 'A nova senha deve ser diferente da senha atual.' });
-  const atual = await pool.query('SELECT senha_hash FROM usuarios WHERE id=$1 AND ativo=true', [req.user.id]);
-  if (!atual.rowCount || !(await bcrypt.compare(input.senhaAtual, atual.rows[0].senha_hash))) {
-    return res.status(400).json({ erro: 'A senha atual está incorreta.' });
-  }
-  // senha_alterada_em invalida todos os tokens emitidos antes desta alteração (outros dispositivos).
-  await pool.query(`UPDATE usuarios SET senha_hash=$1, ${SET_SENHA_ALTERADA}atualizado_em=now() WHERE id=$2`, [await bcrypt.hash(input.novaSenha, 12), req.user.id]);
-  await pool.query('DELETE FROM recuperacao_senhas WHERE email=$1', [req.user.email]);
-  if (emailConfigurado()) void enviarEmail(req.user.email, 'Sua senha do TechTag foi alterada', 'A senha da sua conta TechTag foi alterada. Se não foi você, redefina a senha imediatamente pela opção "Esqueceu sua senha?" e avise o administrador da sua equipe.');
-  // Token novo para o dispositivo atual continuar logado.
-  res.json({ ok: true, mensagem: 'Senha alterada com sucesso.', token: tokenFor(req.user) });
+// A troca de senha exige validação por e-mail: use /api/auth/forgot-password e /api/auth/reset-password.
+app.post('/api/auth/change-password', auth, (_req, res) => res.status(403).json({
+  erro: 'A troca de senha exige confirmação por e-mail. Solicite o código em /api/auth/forgot-password e conclua em /api/auth/reset-password.',
 }));
 
 const MAX_TENTATIVAS_CODIGO = 5;
@@ -245,6 +238,31 @@ app.post('/api/auth/reset-password', asyncRoute(async (req, res) => {
   if (emailConfigurado()) void enviarEmail(email, 'Sua senha do TechTag foi redefinida', 'A senha da sua conta TechTag foi redefinida com um código de recuperação. Se não foi você, solicite uma nova redefinição agora e avise o administrador da sua equipe.');
   res.json({ ok: true, mensagem: 'Senha redefinida com sucesso.' });
 }));
+
+const TIPOS_EQUIPAMENTO = ['Desktop', 'Notebook', 'Servidor', 'Access Point (AP)', 'Switch', 'Roteador', 'Firewall', 'Impressora', 'Tablet', 'Smartphone', 'Outro'];
+const STATUS_EQUIPAMENTO = ['em_uso', 'estoque', 'manutencao', 'baixado'];
+const TIPOS_COM_MONITOR = ['Desktop', 'Servidor'];
+/** Regras de negócio do equipamento (valem para cadastro e edição, mesmo que o app seja burlado). */
+function validarEquipamento(m, atual, exigirContrato = true) {
+  const tipoEq = m.tipo_equipamento || 'Desktop';
+  if (!['Proprio', 'Locado'].includes(m.tipo)) return 'Propriedade inválida (use Proprio ou Locado).';
+  if (m.status && !STATUS_EQUIPAMENTO.includes(m.status)) return 'Status inválido.';
+  if (!TIPOS_EQUIPAMENTO.includes(tipoEq) && tipoEq !== atual?.tipo_equipamento) return `Tipo de equipamento inválido: ${tipoEq}.`;
+  if (m.tipo === 'Locado' && exigirContrato && !m.contrato_id) return 'Equipamento locado deve estar vinculado a um contrato.';
+  if (m.tipo === 'Proprio' && !String(m.patrimonio || '').trim()) return 'O número de patrimônio é obrigatório para equipamentos próprios.';
+  let monitores = m.monitores;
+  if (typeof monitores === 'string') { try { monitores = JSON.parse(monitores); } catch { monitores = []; } }
+  const qtdMonitores = Array.isArray(monitores) ? monitores.filter(x => String(x).trim()).length : 0;
+  if (qtdMonitores && !TIPOS_COM_MONITOR.includes(tipoEq)) return 'Número de série de monitor só se aplica a Desktop ou Servidor.';
+  if (['estoque', 'baixado'].includes(m.status) && String(m.responsavel || '').trim()) return 'Equipamento disponível em estoque ou baixado não pode ter responsável.';
+  return null;
+}
+/** O contrato informado precisa existir na instituição do usuário. */
+async function validarContratoDaInstituicao(m, req) {
+  if (!m.contrato_id) return null;
+  const c = await pool.query('SELECT 1 FROM contratos WHERE id=$1 AND instituicao_id=$2', [m.contrato_id, req.user.instituicao_id]);
+  return c.rowCount ? null : 'Contrato não encontrado nesta instituição.';
+}
 const resources = {
   equipamentos: {
     fields: [
@@ -275,8 +293,8 @@ const resources = {
 for (const [resource, meta] of Object.entries(resources)) {
   const table = resource;
   app.get(`/api/${resource}`, auth, asyncRoute(async (req, res) => { const q = await pool.query(`SELECT * FROM ${table} WHERE instituicao_id=$1 ORDER BY criado_em DESC NULLS LAST`, [req.user.instituicao_id]); res.json(q.rows); }));
-  app.post(`/api/${resource}`, auth, asyncRoute(async (req, res) => { const data = z.record(z.any()).parse(req.body); for (const f of meta.required) if (data[f] === undefined || data[f] === null || data[f] === '') return res.status(400).json({ erro: `Campo obrigatório: ${f}` }); if (resource === 'historico') { const e = await pool.query('SELECT 1 FROM equipamentos WHERE id=$1 AND instituicao_id=$2', [data.equipamento_id, req.user.instituicao_id]); if (!e.rowCount) return res.status(400).json({ erro: 'Equipamento não pertence a esta instituição.' }); } const keys = meta.fields.filter(k => data[k] !== undefined); const values = keys.map(k => k === 'monitores' && Array.isArray(data[k]) ? JSON.stringify(data[k]) : data[k]); const cols = ['id', 'instituicao_id', ...keys]; const clientId = typeof data.id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(data.id) ? data.id : randomUUID(); const vals = [clientId, req.user.instituicao_id, ...values]; const placeholders = vals.map((_, i) => `$${i + 1}`); const q = await pool.query(`INSERT INTO ${table} (${cols.join(',')}) VALUES (${placeholders.join(',')}) ON CONFLICT (id) DO NOTHING RETURNING *`, vals); if (q.rowCount) { res.status(201).json(q.rows[0]); return; } const existente = await pool.query(`SELECT * FROM ${table} WHERE id=$1 AND instituicao_id=$2`, [clientId, req.user.instituicao_id]); if (!existente.rowCount) return res.status(409).json({ erro: 'Identificador já utilizado por outro registro.' }); res.status(200).json(existente.rows[0]); }));
-  app.patch(`/api/${resource}/:id`, auth, asyncRoute(async (req, res) => { if (resource === 'historico') return res.status(405).json({ erro: 'Histórico é imutável; registre um novo evento.' }); const data = z.record(z.any()).parse(req.body); const keys = meta.fields.filter(k => data[k] !== undefined); if (!keys.length) return res.status(400).json({ erro: 'Nenhum campo válido enviado.' }); const values = keys.map(k => k === 'monitores' && Array.isArray(data[k]) ? JSON.stringify(data[k]) : data[k]); const sets = keys.map((k, i) => `${k}=$${i + 1}`); values.push(req.params.id, req.user.instituicao_id); const q = await pool.query(`UPDATE ${table} SET ${sets.join(',')}, atualizado_em=now() WHERE id=$${values.length - 1} AND instituicao_id=$${values.length} RETURNING *`, values); if (!q.rowCount) return res.status(404).json({ erro: 'Registro não encontrado.' }); res.json(q.rows[0]); }));
+  app.post(`/api/${resource}`, auth, asyncRoute(async (req, res) => { const data = z.record(z.any()).parse(req.body); for (const f of meta.required) if (data[f] === undefined || data[f] === null || data[f] === '') return res.status(400).json({ erro: `Campo obrigatório: ${f}` }); if (resource === 'equipamentos') { const erroEq = validarEquipamento(data) || await validarContratoDaInstituicao(data, req); if (erroEq) return res.status(400).json({ erro: erroEq }); } if (resource === 'historico') { const e = await pool.query('SELECT 1 FROM equipamentos WHERE id=$1 AND instituicao_id=$2', [data.equipamento_id, req.user.instituicao_id]); if (!e.rowCount) return res.status(400).json({ erro: 'Equipamento não pertence a esta instituição.' }); } const keys = meta.fields.filter(k => data[k] !== undefined); const values = keys.map(k => k === 'monitores' && Array.isArray(data[k]) ? JSON.stringify(data[k]) : data[k]); const cols = ['id', 'instituicao_id', ...keys]; const clientId = typeof data.id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(data.id) ? data.id : randomUUID(); const vals = [clientId, req.user.instituicao_id, ...values]; const placeholders = vals.map((_, i) => `$${i + 1}`); const q = await pool.query(`INSERT INTO ${table} (${cols.join(',')}) VALUES (${placeholders.join(',')}) ON CONFLICT (id) DO NOTHING RETURNING *`, vals); if (q.rowCount) { res.status(201).json(q.rows[0]); return; } const existente = await pool.query(`SELECT * FROM ${table} WHERE id=$1 AND instituicao_id=$2`, [clientId, req.user.instituicao_id]); if (!existente.rowCount) return res.status(409).json({ erro: 'Identificador já utilizado por outro registro.' }); res.status(200).json(existente.rows[0]); }));
+  app.patch(`/api/${resource}/:id`, auth, asyncRoute(async (req, res) => { if (resource === 'historico') return res.status(405).json({ erro: 'Histórico é imutável; registre um novo evento.' }); const data = z.record(z.any()).parse(req.body); if (resource === 'equipamentos') { const atualEq = await pool.query('SELECT * FROM equipamentos WHERE id=$1 AND instituicao_id=$2', [req.params.id, req.user.instituicao_id]); if (!atualEq.rowCount) return res.status(404).json({ erro: 'Registro não encontrado.' }); const edicaoDoFormulario = data.tipo !== undefined || data.contrato_id !== undefined; const mesclado = { ...atualEq.rows[0], ...data }; const erroEq = validarEquipamento(mesclado, atualEq.rows[0], edicaoDoFormulario) || (edicaoDoFormulario ? await validarContratoDaInstituicao(mesclado, req) : null); if (erroEq) return res.status(400).json({ erro: erroEq }); } const keys = meta.fields.filter(k => data[k] !== undefined); if (!keys.length) return res.status(400).json({ erro: 'Nenhum campo válido enviado.' }); const values = keys.map(k => k === 'monitores' && Array.isArray(data[k]) ? JSON.stringify(data[k]) : data[k]); const sets = keys.map((k, i) => `${k}=$${i + 1}`); values.push(req.params.id, req.user.instituicao_id); const q = await pool.query(`UPDATE ${table} SET ${sets.join(',')}, atualizado_em=now() WHERE id=$${values.length - 1} AND instituicao_id=$${values.length} RETURNING *`, values); if (!q.rowCount) return res.status(404).json({ erro: 'Registro não encontrado.' }); res.json(q.rows[0]); }));
   app.delete(`/api/${resource}/:id`, auth, admin, asyncRoute(async (req, res) => { if (resource === 'historico') return res.status(405).json({ erro: 'O histórico é imutável; registre um novo evento.' }); const q = await pool.query(`DELETE FROM ${table} WHERE id=$1 AND instituicao_id=$2 RETURNING id`, [req.params.id, req.user.instituicao_id]); if (!q.rowCount) return res.status(404).json({ erro: 'Registro não encontrado.' }); res.status(204).end(); }));
 }
 app.get('/api/equipe', auth, asyncRoute(async (req, res) => { if (req.user.instituicao_tipo !== 'profissional') return res.status(400).json({ erro: 'Recurso disponível apenas para contas empresariais.' }); const q = await pool.query('SELECT id,nome,email,papel,ativo,criado_em FROM usuarios WHERE instituicao_id=$1 ORDER BY CASE papel WHEN \'admin\' THEN 0 ELSE 1 END,nome', [req.user.instituicao_id]); res.json(q.rows); }));

@@ -10,7 +10,7 @@ Todas, exceto `/health`, `register`, `login`, `forgot-password` e `reset-passwor
 | | `POST /api/auth/login` | Entra com e-mail e senha e devolve o token |
 | | `GET /api/auth/me` | Dados do usuário logado e da instituição |
 | | `PATCH /api/auth/me` | Edita nome e e-mail do perfil |
-| | `POST /api/auth/change-password` | Troca a senha (exige a senha atual) |
+| | `POST /api/auth/change-password` | Bloqueada (403): a troca de senha exige confirmação por e-mail via `forgot-password` + `reset-password` |
 | | `POST /api/auth/forgot-password` | Envia o código de recuperação por e-mail |
 | | `POST /api/auth/reset-password` | Valida o código e define a nova senha |
 | Equipamentos (4) | `GET/POST /api/equipamentos`, `PATCH/DELETE /api/equipamentos/:id` | Listar, cadastrar, editar e excluir (excluir só admin) |
@@ -49,3 +49,11 @@ O endereço da API é gravado dentro do APK na hora do build (`EXPO_PUBLIC_API_U
 3. **APK:** edite a URL em `eas.json` e rode `eas build -p android --profile preview`. Instale o APK novo.
 4. As contas do modo local não existem no banco central: crie uma conta nova no APK.
 5. Antes de apresentar, abra a URL `/health` para acordar a API (no plano gratuito ela dorme e a primeira chamada leva ~1 min).
+
+## Regras de negócio validadas no servidor (equipamentos)
+- Patrimônio é obrigatório apenas para equipamentos **Próprios**.
+- Equipamento **Locado** precisa estar vinculado a um contrato existente da instituição (`contrato_id`).
+- Tipos válidos: Desktop, Notebook, Servidor, Access Point (AP), Switch, Roteador, Firewall, Impressora, Tablet, Smartphone, Outro.
+- Série de monitor só é aceita para Desktop e Servidor.
+- Status válidos: em_uso, estoque (Disponível), manutencao, baixado. Equipamento em estoque ou baixado não pode ter responsável.
+- Ao subir, a API atualiza sozinha a restrição de status do banco (aceita `baixado`).

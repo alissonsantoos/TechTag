@@ -79,7 +79,7 @@ CREATE TABLE IF NOT EXISTS equipamentos (
   tipo_equipamento TEXT NOT NULL DEFAULT 'Desktop',
   serie TEXT NOT NULL DEFAULT '',
   tipo TEXT NOT NULL CHECK (tipo IN ('Proprio','Locado')),
-  status TEXT NOT NULL DEFAULT 'em_uso' CHECK (status IN ('em_uso','estoque','manutencao')),
+  status TEXT NOT NULL DEFAULT 'em_uso' CHECK (status IN ('em_uso','estoque','manutencao','baixado')),
   numero_serie_desktop TEXT NOT NULL DEFAULT '',
   responsavel TEXT NOT NULL DEFAULT '',
 vencimento DATE,

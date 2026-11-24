@@ -25,4 +25,3 @@ services:
         sync: false
       - key: EMAIL_FROM
         value: "TechTag <onboarding@resend.dev>"
-

@@ -10,7 +10,7 @@ export type Equipamento = {
   responsavelId: string;
   contratoId: string;
   tipo: 'Proprio' | 'Locado';
-  status: 'em_uso' | 'estoque' | 'manutencao';
+  status: 'em_uso' | 'estoque' | 'manutencao' | 'baixado';
   vencimento: string;
   localizacao: string;
   empresaLocadora: string;

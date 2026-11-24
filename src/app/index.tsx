@@ -14,6 +14,7 @@ import {
   Alert,
   BackHandler,
   Image,
+  LayoutAnimation,
   Linking,
   Modal,
   Pressable,
@@ -40,8 +41,34 @@ import { MENSAGEM_SENHA_FRACA, avaliarSenha } from '../utils/senha';
 import type { Contrato, Equipamento, Evento, MembroEquipe, Responsavel, SessaoApi, Tela } from '../types';
 
 const API_CENTRAL_ATIVA = Boolean(obterUrlApi());
-const MARCAS = ['Dell', 'HP', 'Lenovo', 'Acer', 'Asus', 'Apple', 'Samsung', 'LG', 'Positivo', 'Outra'];
-const TIPOS_EQUIPAMENTO = ['Desktop', 'Notebook', 'All-in-One', 'Servidor', 'Monitor', 'Impressora', 'Outro'];
+const MARCAS = ['Dell', 'HP', 'Lenovo', 'Acer', 'Asus', 'Apple', 'Samsung', 'LG', 'Positivo', 'Cisco', 'Ubiquiti', 'TP-Link', 'Intelbras', 'MikroTik', 'Aruba', 'Epson', 'Brother', 'Canon', 'Outra'];
+const MODELOS_POR_MARCA: Record<string, string[]> = {
+  Dell: ['OptiPlex 3000', 'OptiPlex 5000', 'OptiPlex 7010', 'OptiPlex 7090', 'Latitude 3420', 'Latitude 5420', 'Latitude 7420', 'Vostro 3510', 'Inspiron 15 3000', 'PowerEdge R240', 'PowerEdge R340', 'PowerEdge R740'],
+  HP: ['ProDesk 400 G7', 'ProDesk 600 G6', 'EliteDesk 800 G6', 'ProBook 440 G8', 'EliteBook 840 G8', '250 G8', 'ProLiant DL360', 'ProLiant ML350', 'LaserJet Pro M404'],
+  Lenovo: ['ThinkCentre M70s', 'ThinkCentre M720s', 'ThinkCentre M920q', 'ThinkPad E14', 'ThinkPad L14', 'ThinkPad T14', 'IdeaPad 3', 'ThinkSystem SR250'],
+  Acer: ['Veriton X2690G', 'Aspire 5', 'TravelMate P2'],
+  Asus: ['VivoBook 15', 'ExpertBook B1', 'ExpertCenter D5'],
+  Apple: ['MacBook Air', 'MacBook Pro 14"', 'iMac 24"', 'Mac mini'],
+  Samsung: ['Galaxy Book3', 'Galaxy Tab A8'],
+  LG: ['gram 14', 'gram 15'],
+  Positivo: ['Master N', 'Motion Q', 'Union'],
+  Cisco: ['Catalyst 2960', 'Catalyst 9200', 'Meraki MR36', 'Meraki MR46', 'ISR 1100'],
+  Ubiquiti: ['UniFi U6-Lite', 'UniFi U6-Pro', 'UniFi AC Lite', 'UniFi Switch 24', 'UniFi Switch 48', 'UniFi Dream Machine'],
+  'TP-Link': ['EAP225', 'EAP610', 'TL-SG1024', 'TL-SG108', 'Archer C6'],
+  Intelbras: ['AP 360', 'AP 1250 AC', 'SF 800 Q+', 'SG 2404 MR', 'Twibi Force'],
+  MikroTik: ['hAP ac2', 'RB4011', 'CRS326', 'cAP ac'],
+  Aruba: ['AP-515', 'AP-505', 'Instant On 1930', '2930F'],
+  Epson: ['EcoTank L3250', 'EcoTank L5290', 'WorkForce Pro WF-C5790'],
+  Brother: ['DCP-L5652DN', 'HL-L2360DW', 'MFC-L8900CDW'],
+  Canon: ['PIXMA G3110', 'imageRUNNER 1643i', 'MF445dw'],
+  Outra: [],
+};
+const TIPOS_EQUIPAMENTO = ['Desktop', 'Notebook', 'Servidor', 'Access Point (AP)', 'Switch', 'Roteador', 'Firewall', 'Impressora', 'Tablet', 'Smartphone', 'Outro'];
+/** Só estes tipos têm monitor gerenciado junto (campo de série do monitor). */
+const TIPOS_COM_MONITOR = ['Desktop', 'Servidor'];
+const OPCOES_STATUS: Array<[Equipamento['status'], string]> = [['em_uso', 'Em uso'], ['estoque', 'Disponível (estoque)'], ['manutencao', 'Em manutenção'], ['baixado', 'Baixado']];
+const SEM_RESPONSAVEL = 'Sem responsável';
+const NOVO_RESPONSAVEL = '+ Novo responsável';
 const EMAIL_VALIDO = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** Converte uma linha da API ou do SQLite no formato usado pelas telas. */
@@ -104,7 +131,11 @@ function corDoPrazo(dias: number | null, cores: Paleta) {
 }
 
 function rotuloStatus(status: Equipamento['status']) {
-  return status === 'manutencao' ? 'Manutenção' : status === 'estoque' ? 'Estoque' : 'Em uso';
+  return OPCOES_STATUS.find(([valor]) => valor === status)?.[1].replace(' (estoque)', '') ?? 'Em uso';
+}
+
+function tomStatus(status: Equipamento['status']): TomPilula {
+  return status === 'manutencao' ? 'laranja' : status === 'estoque' ? 'azul' : status === 'baixado' ? 'vermelha' : 'verde';
 }
 
 function iconeDoEvento(tipo: string): NomeIcone {
@@ -176,10 +207,11 @@ function TelaInicial() {
       else usarOutroEmailRecuperacao();
       return true;
     }
-    if (tela === 'registro' || tela === 'recuperarSenha') {
+    if (tela === 'registro' || (tela === 'recuperarSenha' && !trocaSenhaLogado)) {
       navegarPara('login');
       return true;
     }
+    if (tela === 'recuperarSenha' && trocaSenhaLogado) setTrocaSenhaLogado(false);
     if (tela === 'login' || tela === 'inicio') return false;
 
     const historico = historicoTelasRef.current;
@@ -227,11 +259,14 @@ function TelaInicial() {
   const [patrimonio, setPatrimonio] = useState('');
   const [marca, setMarca] = useState('');
   const [marcaOutra, setMarcaOutra] = useState('');
+  const [modeloOutro, setModeloOutro] = useState('');
+  const [responsavelEscolhido, setResponsavelEscolhido] = useState(SEM_RESPONSAVEL);
+  const [responsavelNovo, setResponsavelNovo] = useState('');
   const [modelo, setModelo] = useState('');
   const [numeroSerieDesktop, setNumeroSerieDesktop] = useState('');
   const [tipoEquipamento, setTipoEquipamento] = useState('Desktop');
   const [tipo, setTipo] = useState<'Proprio' | 'Locado'>('Proprio');
-  const [statusEquipamento, setStatusEquipamento] = useState<'em_uso' | 'estoque' | 'manutencao'>('em_uso');
+  const [statusEquipamento, setStatusEquipamento] = useState<Equipamento['status']>('em_uso');
   const [vencimento, setVencimento] = useState('');
   const [empresaLocadora, setEmpresaLocadora] = useState('');
   const [contratoVinculadoId, setContratoVinculadoId] = useState('');
@@ -256,6 +291,7 @@ function TelaInicial() {
   const [confirmarSenhaRecuperacao, setConfirmarSenhaRecuperacao] = useState('');
   const [codigoEnviado, setCodigoEnviado] = useState(false);
   const [codigoVerificado, setCodigoVerificado] = useState(false);
+  const [trocaSenhaLogado, setTrocaSenhaLogado] = useState(false);
   const [segundosReenvio, setSegundosReenvio] = useState(0);
   const [enviandoCodigo, setEnviandoCodigo] = useState(false);
   const [redefinindoSenha, setRedefinindoSenha] = useState(false);
@@ -296,6 +332,7 @@ function TelaInicial() {
   const [awaitCodigoConviteAtual, setAwaitCodigoConviteAtual] = useState('');
   const isAdmin = papelUsuario === 'admin';
   const qrRef = useRef<any>(null);
+  const vincularContratoNovo = useRef(false);
 
   useEffect(() => {
     if (segundosReenvio <= 0) return;
@@ -930,6 +967,15 @@ function TelaInicial() {
     }
   }
 
+  /** Troca de senha de quem já está logado: exige confirmar um código enviado ao e-mail da conta. */
+  function iniciarTrocaSenha() {
+    setEmailRecuperacao(emailLogado);
+    setCodigoEnviado(false); setCodigoVerificado(false); setCodigoRecuperacao('');
+    setNovaSenhaRecuperacao(''); setConfirmarSenhaRecuperacao(''); setSegundosReenvio(0);
+    setTrocaSenhaLogado(true);
+    navegarPara('recuperarSenha');
+  }
+
   function usarOutroEmailRecuperacao() {
     setCodigoEnviado(false); setCodigoVerificado(false); setCodigoRecuperacao(''); setNovaSenhaRecuperacao(''); setConfirmarSenhaRecuperacao(''); setSegundosReenvio(0);
   }
@@ -957,6 +1003,7 @@ function TelaInicial() {
       setEmailUsuario(email);
       setSenhaUsuario('');
       setEmailRecuperacao(''); setCodigoRecuperacao(''); setNovaSenhaRecuperacao(''); setConfirmarSenhaRecuperacao(''); setCodigoEnviado(false); setCodigoVerificado(false); setSegundosReenvio(0);
+      if (trocaSenhaLogado) { setTrocaSenhaLogado(false); sairUsuario(); }
       navegarPara('login');
       Alert.alert('Senha redefinida', 'Sua senha foi alterada. Entre com a nova senha.');
     } catch (erro) {
@@ -1050,6 +1097,7 @@ function TelaInicial() {
       await limparCodigoRecuperacao(resultado.id!); // uso único
       setEmailUsuario(email); setSenhaUsuario('');
       setEmailRecuperacao(''); setCodigoRecuperacao(''); setNovaSenhaRecuperacao(''); setConfirmarSenhaRecuperacao(''); setCodigoEnviado(false); setCodigoVerificado(false); setSegundosReenvio(0);
+      if (trocaSenhaLogado) { setTrocaSenhaLogado(false); sairUsuario(); }
       navegarPara('login');
       Alert.alert('Senha redefinida', 'Sua senha foi alterada. Entre com a nova senha.');
     } catch (erro) {
@@ -1085,12 +1133,14 @@ function TelaInicial() {
       return;
     }
     const id = contratoEditandoId || Crypto.randomUUID();
+    let idFinal = id;
     const dados = { fornecedor, numero, data_inicio: inicio, data_vencimento: vencimentoContrato, observacoes: contratoObservacoes.trim() };
     try {
       if (API_CENTRAL_ATIVA) {
         const salvo = await requisicaoApi<Contrato>(contratoEditandoId ? `/api/contratos/${id}` : '/api/contratos', {
           method: contratoEditandoId ? 'PATCH' : 'POST', body: JSON.stringify(dados),
         });
+        idFinal = String(salvo.id);
         setContratos((atual) => contratoEditandoId ? atual.map((c) => c.id === id ? salvo : c) : [salvo, ...atual]);
       } else if (contratoEditandoId) {
         await banco.runAsync('UPDATE contratos SET fornecedor=?, numero=?, data_inicio=?, data_vencimento=?, observacoes=? WHERE id=? AND instituicao_id=?;', fornecedor, numero, inicio, vencimentoContrato, contratoObservacoes.trim(), id, instituicaoId);
@@ -1100,6 +1150,10 @@ function TelaInicial() {
         setContratos((atual) => [{ id, ...dados }, ...atual]);
       }
       if (API_CENTRAL_ATIVA) await guardarCache(`contratos:${instituicaoId}`, contratoEditandoId ? contratos.map((c) => c.id === id ? { id, ...dados } : c) : [{ id, ...dados }, ...contratos]);
+      if (vincularContratoNovo.current && !contratoEditandoId) {
+        setContratoVinculadoId(idFinal); setEmpresaLocadora(fornecedor); setVencimento(dataApiParaTela(vencimentoContrato));
+      }
+      vincularContratoNovo.current = false;
       limparFormularioContrato();
       voltarTela();
     } catch (erro) {
@@ -1382,12 +1436,17 @@ function TelaInicial() {
     );
   }
 
+  function animar() {
+    try { LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut); } catch { /* animação é opcional */ }
+  }
+
   function limparFormulario() {
     setHostname('');
     setPatrimonio('');
     setMarca('');
     setMarcaOutra('');
     setModelo('');
+    setModeloOutro('');
     setNumeroSerieDesktop('');
     setTipoEquipamento('Desktop');
     setTipo('Proprio');
@@ -1396,6 +1455,8 @@ function TelaInicial() {
     setEmpresaLocadora('');
     setContratoVinculadoId('');
     setMonitores(['']);
+    setResponsavelEscolhido(SEM_RESPONSAVEL);
+    setResponsavelNovo('');
     setEditandoId(null);
   }
 
@@ -1409,18 +1470,74 @@ function TelaInicial() {
     limparFormulario();
     setHostname(item.hostname);
     setPatrimonio(item.patrimonio);
-    if (item.marca && !MARCAS.includes(item.marca)) { setMarca('Outra'); setMarcaOutra(item.marca); } else setMarca(item.marca);
-    setModelo(item.modelo);
+    const marcaConhecida = MARCAS.includes(item.marca);
+    if (item.marca && !marcaConhecida) { setMarca('Outra'); setMarcaOutra(item.marca); } else setMarca(item.marca);
+    const modelosDaMarca = marcaConhecida ? MODELOS_POR_MARCA[item.marca] ?? [] : [];
+    if (item.modelo && modelosDaMarca.includes(item.modelo)) setModelo(item.modelo);
+    else if (item.modelo || !marcaConhecida) { setModelo('Outro'); setModeloOutro(item.modelo); }
     setNumeroSerieDesktop(item.numeroSerieDesktop);
     setTipoEquipamento(item.tipoEquipamento || 'Desktop');
     setTipo(item.tipo);
     setStatusEquipamento(item.status || 'em_uso');
     setVencimento(item.vencimento);
     setEmpresaLocadora(item.empresaLocadora || '');
-    setContratoVinculadoId(item.contratoId || '');
+    const contratoLegado = item.tipo === 'Locado' && !item.contratoId
+      ? contratos.find((c) => c.fornecedor.trim().toLowerCase() === item.empresaLocadora.trim().toLowerCase())
+      : undefined;
+    setContratoVinculadoId(item.contratoId || contratoLegado?.id || '');
     setMonitores(item.monitores.length > 0 ? item.monitores : ['']);
+    setResponsavelEscolhido(item.responsavel || SEM_RESPONSAVEL);
     setEditandoId(item.id);
     navegarPara('cadastro');
+  }
+
+  function escolherMarca(valor: string) {
+    animar();
+    setMarca(valor);
+    setModelo(valor === 'Outra' ? 'Outro' : '');
+    setModeloOutro('');
+    if (valor !== 'Outra') setMarcaOutra('');
+  }
+
+  function escolherTipoEquipamento(valor: string) {
+    animar();
+    setTipoEquipamento(valor);
+    if (!TIPOS_COM_MONITOR.includes(valor)) setMonitores(['']);
+  }
+
+  function escolherPropriedade(valor: 'Proprio' | 'Locado') {
+    animar();
+    setTipo(valor);
+  }
+
+  function escolherStatus(rotulo: string) {
+    const novo = OPCOES_STATUS.find(([, r]) => r === rotulo)?.[0];
+    if (!novo) return;
+    animar();
+    setStatusEquipamento(novo);
+    if (novo === 'estoque' || novo === 'baixado') { setResponsavelEscolhido(SEM_RESPONSAVEL); setResponsavelNovo(''); }
+  }
+
+  function escolherResponsavelForm(valor: string) {
+    animar();
+    setResponsavelEscolhido(valor);
+    if (valor !== NOVO_RESPONSAVEL) setResponsavelNovo('');
+  }
+
+  /** Cria (ou reaproveita, pelo nome) um responsável só com o nome, para vincular já no cadastro do equipamento. */
+  async function garantirResponsavel(nome: string): Promise<Responsavel> {
+    const existente = responsaveis.find((r) => r.nome.trim().toLowerCase() === nome.trim().toLowerCase());
+    if (existente) return existente;
+    const novo: Responsavel = { id: Crypto.randomUUID(), nome: nome.trim(), email: '', telefone: '', setor: '', unidade: '' };
+    if (API_CENTRAL_ATIVA) {
+      const resposta = await chamarApiComFila<Responsavel>('POST', '/api/responsaveis', { id: novo.id, nome: novo.nome });
+      if (resposta?.id) novo.id = String(resposta.id);
+      await atualizarCacheLista(`responsaveis:${instituicaoId}`, (atual) => [...atual, novo]);
+    } else {
+      await banco!.runAsync('INSERT INTO responsaveis (id, instituicao_id, nome, email, telefone, setor, unidade) VALUES (?,?,?,?,?,?,?);', novo.id, instituicaoId, novo.nome, '', '', '', '');
+    }
+    setResponsaveis((lista) => [...lista, novo]);
+    return novo;
   }
 
   function cancelarCadastro() {
@@ -1476,6 +1593,7 @@ function TelaInicial() {
   }
 
   function escolherContratoVinculado(opcao: string) {
+    animar();
     if (opcao === 'Nenhum') { setContratoVinculadoId(''); return; }
     const contrato = contratos.find((c) => `${c.fornecedor} • ${c.numero}` === opcao);
     if (!contrato) return;
@@ -1490,16 +1608,23 @@ function TelaInicial() {
       return;
     }
     const marcaFinal = (marca === 'Outra' ? marcaOutra : marca).trim();
-    if (!hostname.trim() || !patrimonio.trim() || !marcaFinal || !modelo.trim() || !numeroSerieDesktop.trim() || !tipoEquipamento) {
-      Alert.alert('Campos obrigatórios', 'Informe hostname, patrimônio, marca, modelo, número de série e tipo do equipamento.');
+    const modeloFinal = (modelo === 'Outro' ? modeloOutro : modelo).trim();
+    if (!hostname.trim() || !marcaFinal || !modeloFinal || !numeroSerieDesktop.trim() || !tipoEquipamento) {
+      Alert.alert('Campos obrigatórios', 'Informe hostname, marca, modelo, número de série e tipo do equipamento.');
       return;
     }
-    if (tipo === 'Locado' && !empresaLocadora.trim()) {
-      Alert.alert('Empresa locadora obrigatória', 'Informe a empresa responsável pela locação.');
+    if (tipo === 'Proprio' && !patrimonio.trim()) {
+      Alert.alert('Patrimônio obrigatório', 'O número de patrimônio é obrigatório para equipamentos próprios.');
       return;
     }
-    if (tipo === 'Locado' && !dataValida(vencimento)) {
-      Alert.alert('Vencimento inválido', 'Informe uma data válida no formato DD/MM/AAAA.');
+    const contratoSel = tipo === 'Locado' ? contratos.find((c) => c.id === contratoVinculadoId) : undefined;
+    if (tipo === 'Locado' && !contratoSel) {
+      Alert.alert('Contrato obrigatório', 'Selecione o contrato de locação deste equipamento. Se ele ainda não existe, cadastre o contrato primeiro.');
+      return;
+    }
+    const semResponsavelPorStatus = statusEquipamento === 'estoque' || statusEquipamento === 'baixado';
+    if (!semResponsavelPorStatus && responsavelEscolhido === NOVO_RESPONSAVEL && !responsavelNovo.trim()) {
+      Alert.alert('Nome do responsável', 'Digite o nome do novo responsável ou escolha "Sem responsável".');
       return;
     }
     const hostnameFinal = hostname.trim();
@@ -1508,28 +1633,39 @@ function TelaInicial() {
       return;
     }
     const anterior = editandoId ? equipamentos.find((item) => item.id === editandoId) : undefined;
-    const monitoresFinal = monitores.map((numeroSerie) => numeroSerie.trim()).filter((numeroSerie) => numeroSerie !== '');
-
-    const novoEquipamento: Equipamento = {
-      id: editandoId ?? Crypto.randomUUID(),
-      hostname: hostnameFinal,
-      patrimonio: patrimonio.trim(),
-      marca: marcaFinal,
-      modelo: modelo.trim(),
-      tipoEquipamento,
-      numeroSerieDesktop: numeroSerieDesktop.trim(),
-      responsavel: anterior?.responsavel ?? '',
-      responsavelId: anterior?.responsavelId ?? '',
-      contratoId: tipo === 'Locado' ? contratoVinculadoId : '',
-      tipo,
-      status: editandoId ? statusEquipamento : 'em_uso',
-      vencimento: tipo === 'Locado' ? vencimento.trim() : '',
-      localizacao: anterior?.localizacao ?? '',
-      empresaLocadora: tipo === 'Locado' ? empresaLocadora.trim() : '',
-      monitores: monitoresFinal,
-    };
+    const monitoresFinal = TIPOS_COM_MONITOR.includes(tipoEquipamento)
+      ? monitores.map((numeroSerie) => numeroSerie.trim()).filter((numeroSerie) => numeroSerie !== '')
+      : [];
 
     try {
+      let nomeResponsavel = '';
+      let idResponsavel = '';
+      if (!semResponsavelPorStatus && responsavelEscolhido !== SEM_RESPONSAVEL) {
+        const nomeAlvo = responsavelEscolhido === NOVO_RESPONSAVEL ? responsavelNovo : responsavelEscolhido;
+        const registro = await garantirResponsavel(nomeAlvo);
+        nomeResponsavel = registro.nome;
+        idResponsavel = registro.id;
+      }
+
+      const novoEquipamento: Equipamento = {
+        id: editandoId ?? Crypto.randomUUID(),
+        hostname: hostnameFinal,
+        patrimonio: patrimonio.trim(),
+        marca: marcaFinal,
+        modelo: modeloFinal,
+        tipoEquipamento,
+        numeroSerieDesktop: numeroSerieDesktop.trim(),
+        responsavel: nomeResponsavel,
+        responsavelId: idResponsavel,
+        contratoId: contratoSel ? contratoSel.id : '',
+        tipo,
+        status: statusEquipamento,
+        vencimento: contratoSel ? dataApiParaTela(contratoSel.data_vencimento) : '',
+        localizacao: anterior?.localizacao ?? '',
+        empresaLocadora: contratoSel ? contratoSel.fornecedor : '',
+        monitores: monitoresFinal,
+      };
+
       const editando = editandoId !== null;
       let equipamentoSalvo = novoEquipamento;
       if (API_CENTRAL_ATIVA) {
@@ -1544,18 +1680,19 @@ function TelaInicial() {
       } else if (editando) {
         await banco.runAsync(
           `UPDATE equipamentos SET hostname = ?, patrimonio = ?, marca = ?, modelo = ?, tipo_equipamento = ?, numero_serie_desktop = ?, serie = ?,
-             tipo = ?, status = ?, vencimento = ?, empresa_locadora = ?, contrato_id = ?, monitores = ?, atualizado_em = ? WHERE id = ?;`,
+             tipo = ?, status = ?, vencimento = ?, empresa_locadora = ?, contrato_id = ?, monitores = ?, responsavel = ?, responsavel_id = ?, atualizado_em = ? WHERE id = ?;`,
           novoEquipamento.hostname, novoEquipamento.patrimonio, novoEquipamento.marca, novoEquipamento.modelo, novoEquipamento.tipoEquipamento,
           novoEquipamento.numeroSerieDesktop, novoEquipamento.numeroSerieDesktop, novoEquipamento.tipo, novoEquipamento.status, novoEquipamento.vencimento,
-          novoEquipamento.empresaLocadora, novoEquipamento.contratoId || null, JSON.stringify(novoEquipamento.monitores), new Date().toISOString(), novoEquipamento.id,
+          novoEquipamento.empresaLocadora, novoEquipamento.contratoId || null, JSON.stringify(novoEquipamento.monitores), novoEquipamento.responsavel, novoEquipamento.responsavelId || null,
+          new Date().toISOString(), novoEquipamento.id,
         );
       } else {
         await banco.runAsync(
-          `INSERT INTO equipamentos (id, hostname, patrimonio, marca, modelo, tipo_equipamento, numero_serie_desktop, serie, responsavel, tipo, status,
+          `INSERT INTO equipamentos (id, hostname, patrimonio, marca, modelo, tipo_equipamento, numero_serie_desktop, serie, responsavel, responsavel_id, tipo, status,
              vencimento, localizacao, empresa_locadora, contrato_id, monitores, instituicao_id, criado_em, atualizado_em)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
           novoEquipamento.id, novoEquipamento.hostname, novoEquipamento.patrimonio, novoEquipamento.marca, novoEquipamento.modelo, novoEquipamento.tipoEquipamento,
-          novoEquipamento.numeroSerieDesktop, novoEquipamento.numeroSerieDesktop, '', novoEquipamento.tipo, novoEquipamento.status, novoEquipamento.vencimento,
+          novoEquipamento.numeroSerieDesktop, novoEquipamento.numeroSerieDesktop, novoEquipamento.responsavel, novoEquipamento.responsavelId || null, novoEquipamento.tipo, novoEquipamento.status, novoEquipamento.vencimento,
           '', novoEquipamento.empresaLocadora, novoEquipamento.contratoId || null, JSON.stringify(novoEquipamento.monitores), instituicaoId,
           new Date().toISOString(), new Date().toISOString(),
         );
@@ -1564,6 +1701,9 @@ function TelaInicial() {
       else setEquipamentos((lista) => [equipamentoSalvo, ...lista]);
       setEquipamentoSelecionado(equipamentoSalvo);
       await registrarEvento(equipamentoSalvo, editando ? 'atualizacao' : 'cadastro', editando ? 'Atualização de cadastro' : 'Cadastro no sistema', editando ? 'Dados do equipamento atualizados' : 'Equipamento criado');
+      if (editando && anterior && anterior.responsavel.trim() !== equipamentoSalvo.responsavel.trim()) {
+        await registrarEvento(equipamentoSalvo, 'transferencia', 'Transferência de usuário', `${anterior.responsavel.trim() || 'Sem responsável'} → ${equipamentoSalvo.responsavel.trim() || 'Sem responsável'}`);
+      }
       if (editando && equipamentoSalvo.tipo === 'Locado' && anterior && anterior.vencimento !== equipamentoSalvo.vencimento) {
         await registrarEvento(equipamentoSalvo, 'contrato', 'Atualização de contrato', `Novo vencimento: ${equipamentoSalvo.vencimento}`);
       }
@@ -1572,7 +1712,7 @@ function TelaInicial() {
       else { navegarRaiz('lista'); navegarPara('detalhes'); }
     } catch (erro) {
       console.error('Erro ao salvar equipamento:', erro);
-      Alert.alert('Não foi possível salvar', 'Confira se o hostname já existe e tente novamente.');
+      Alert.alert('Não foi possível salvar', erro instanceof Error ? erro.message : 'Confira se o hostname já existe e tente novamente.');
     }
   }
 
@@ -1610,6 +1750,7 @@ function TelaInicial() {
     if (!nome) { Alert.alert('Nome obrigatório', 'Informe o nome do responsável.'); return; }
     if (email && !EMAIL_VALIDO.test(email)) { Alert.alert('E-mail inválido', 'Confira o e-mail do responsável.'); return; }
     const equipamento = contextoEquipamento ? equipamentoAtual : null;
+    if (equipamento?.status === 'baixado') { Alert.alert('Equipamento baixado', 'Equipamentos baixados não podem ter responsável. Altere o status antes.'); return; }
     const existente = responsaveis.find((r) => r.nome.trim().toLowerCase() === nome.toLowerCase());
     const dados = { nome, email, telefone: respTelefone.trim(), setor: respSetor.trim(), unidade: respUnidade.trim() };
     try {
@@ -1629,12 +1770,12 @@ function TelaInicial() {
 
       if (equipamento && (equipamento.responsavel.trim().toLowerCase() !== nome.toLowerCase() || equipamento.responsavelId !== salvo.id)) {
         const anterior = equipamento.responsavel.trim();
-        const atualizado: Equipamento = { ...equipamento, responsavel: nome, responsavelId: salvo.id };
+        const atualizado: Equipamento = { ...equipamento, responsavel: nome, responsavelId: salvo.id, status: equipamento.status === 'estoque' ? 'em_uso' : equipamento.status };
         if (API_CENTRAL_ATIVA) {
-          await chamarApiComFila('PATCH', `/api/equipamentos/${encodeURIComponent(equipamento.id)}`, { responsavel: nome, responsavel_id: salvo.id });
-          await atualizarCacheLista(`equipamentos:${instituicaoId}`, (linhas) => linhas.map((x: any) => String(x.id) === equipamento.id ? { ...x, responsavel: nome, responsavel_id: salvo.id } : x));
+          await chamarApiComFila('PATCH', `/api/equipamentos/${encodeURIComponent(equipamento.id)}`, { responsavel: nome, responsavel_id: salvo.id, status: atualizado.status });
+          await atualizarCacheLista(`equipamentos:${instituicaoId}`, (linhas) => linhas.map((x: any) => String(x.id) === equipamento.id ? { ...x, responsavel: nome, responsavel_id: salvo.id, status: atualizado.status } : x));
         } else {
-          await banco.runAsync('UPDATE equipamentos SET responsavel = ?, responsavel_id = ?, atualizado_em = ? WHERE id = ?;', nome, salvo.id, new Date().toISOString(), equipamento.id);
+          await banco.runAsync('UPDATE equipamentos SET responsavel = ?, responsavel_id = ?, status = ?, atualizado_em = ? WHERE id = ?;', nome, salvo.id, atualizado.status, new Date().toISOString(), equipamento.id);
         }
         setEquipamentos((lista) => lista.map((item) => item.id === equipamento.id ? atualizado : item));
         setEquipamentoSelecionado(atualizado);
@@ -1751,8 +1892,12 @@ function TelaInicial() {
 
   const primeiroNome = (usuarioLogado || '').trim().split(/\s+/)[0] || 'usuário';
   const locados = equipamentos.filter((item) => item.tipo === 'Locado');
+  const vencimentoEfetivo = (item: Equipamento) => {
+    const contrato = item.contratoId ? contratos.find((c) => c.id === item.contratoId) : undefined;
+    return contrato ? dataApiParaTela(contrato.data_vencimento) : item.vencimento;
+  };
   const equipamentosComPrazo = locados
-    .map((item) => ({ item, dias: diasAteVencimento(item.vencimento) }))
+    .map((item) => ({ item, dias: diasAteVencimento(vencimentoEfetivo(item)) }))
     .filter((x) => x.dias !== null && x.dias <= 90)
     .sort((a, b) => (a.dias as number) - (b.dias as number));
   const contratosComPrazo = contratos
@@ -2032,10 +2177,11 @@ function TelaInicial() {
     const voltarPasso = () => {
       if (passoAtual === 3) { setCodigoVerificado(false); setNovaSenhaRecuperacao(''); setConfirmarSenhaRecuperacao(''); return; }
       if (passoAtual === 2) { usarOutroEmailRecuperacao(); return; }
+      if (trocaSenhaLogado) { voltarTela(); return; }
       navegarPara('login');
     };
     return moldura(
-      <Cabecalho titulo="Recuperar senha" aoVoltar={voltarPasso} />,
+      <Cabecalho titulo={trocaSenhaLogado ? 'Alterar senha' : 'Recuperar senha'} aoVoltar={voltarPasso} />,
       <>
         <View style={e.cartao}>
           <View style={{ flexDirection: 'row', alignItems: 'flex-start', marginBottom: 14 }}>
@@ -2046,12 +2192,14 @@ function TelaInicial() {
 
           {passoAtual === 1 && (
             <>
-              <Text style={e.secaoTitulo}>Qual é o e-mail da sua conta?</Text>
+              <Text style={e.secaoTitulo}>{trocaSenhaLogado ? 'Confirme sua identidade' : 'Qual é o e-mail da sua conta?'}</Text>
               <Text style={e.ajuda}>
-                Informe o e-mail cadastrado. Enviaremos um código de 6 dígitos, válido por 15 minutos.
+                {trocaSenhaLogado
+                  ? 'Por segurança, enviaremos um código de 6 dígitos para o e-mail da sua conta. A senha só pode ser alterada depois de confirmar esse código.'
+                  : 'Informe o e-mail cadastrado. Enviaremos um código de 6 dígitos, válido por 15 minutos.'}
               </Text>
-              <CampoTexto rotulo="E-mail de recuperação" value={emailRecuperacao} onChangeText={setEmailRecuperacao} placeholder="seu@email.com" keyboardType="email-address" autoCapitalize="none" autoCorrect={false} autoComplete="email" textContentType="emailAddress" />
-              <Botao texto={enviandoCodigo ? 'Enviando…' : 'Enviar código'} aoPressionar={() => void solicitarRecuperacaoSenha()} desabilitado={enviandoCodigo} />
+              <CampoTexto rotulo="E-mail de recuperação" value={emailRecuperacao} onChangeText={setEmailRecuperacao} placeholder="seu@email.com" keyboardType="email-address" autoCapitalize="none" autoCorrect={false} autoComplete="email" textContentType="emailAddress" editable={!trocaSenhaLogado} />
+              <Botao texto={enviandoCodigo ? 'Enviando…' : trocaSenhaLogado ? 'Enviar código de confirmação' : 'Enviar código'} aoPressionar={() => void solicitarRecuperacaoSenha()} desabilitado={enviandoCodigo} />
             </>
           )}
 
@@ -2062,7 +2210,7 @@ function TelaInicial() {
               <CampoTexto rotulo="Código de 6 dígitos" style={e.campoCodigo} value={codigoRecuperacao} onChangeText={(v) => setCodigoRecuperacao(v.replace(/\D/g, '').slice(0, 6))} placeholder="000000" keyboardType="number-pad" maxLength={6} textContentType="oneTimeCode" autoComplete="sms-otp" />
               <Botao texto="Verificar código" aoPressionar={() => void verificarCodigoRecuperacao()} />
               <Botao texto={segundosReenvio > 0 ? `Reenviar código em ${segundosReenvio}s` : 'Reenviar código'} tipo="secundario" aoPressionar={() => void solicitarRecuperacaoSenha()} desabilitado={segundosReenvio > 0 || enviandoCodigo} />
-              <Pressable onPress={usarOutroEmailRecuperacao} accessibilityRole="button" style={e.linkCentral}><Text style={e.link}>Usar outro e-mail</Text></Pressable>
+              {!trocaSenhaLogado && <Pressable onPress={usarOutroEmailRecuperacao} accessibilityRole="button" style={e.linkCentral}><Text style={e.link}>Usar outro e-mail</Text></Pressable>}
             </>
           )}
 
@@ -2243,6 +2391,7 @@ function TelaInicial() {
     return moldura(
       <Cabecalho
         titulo="Equipamentos"
+        aoVoltar={() => voltarTela()}
         direita={(
           <>
             <BotaoIcone nome="mais2" aoPressionar={() => iniciarNovoEquipamento()} rotulo="Novo equipamento" />
@@ -2276,7 +2425,7 @@ function TelaInicial() {
           <View style={e.painelFiltro}>
             <Text style={e.rotuloSegmento}>Situação</Text>
             <View style={[e.segmentos, { flexWrap: 'wrap', marginBottom: 0 }]}>
-              {([['todos', 'Todas'], ['em_uso', 'Em uso'], ['estoque', 'Estoque'], ['manutencao', 'Manutenção']] as const).map(([valor, rotulo]) => (
+              {([['todos', 'Todas'], ['em_uso', 'Em uso'], ['estoque', 'Disponível'], ['manutencao', 'Manutenção'], ['baixado', 'Baixado']] as const).map(([valor, rotulo]) => (
                 <Pressable key={valor} onPress={() => setFiltroStatus(valor)} accessibilityRole="button" accessibilityState={{ selected: filtroStatus === valor }} style={[e.segmento, { marginBottom: 6 }, filtroStatus === valor && e.segmentoAtivo]}>
                   <Text style={[e.segmentoTexto, filtroStatus === valor && e.segmentoTextoAtivo]}>{rotulo}</Text>
                 </Pressable>
@@ -2317,6 +2466,12 @@ function TelaInicial() {
   if (tela === 'cadastro') {
     const opcoesContrato = ['Nenhum', ...contratos.map((c) => `${c.fornecedor} • ${c.numero}`)];
     const contratoEscolhido = contratos.find((c) => c.id === contratoVinculadoId);
+    const opcoesModelo = marca ? [...(MODELOS_POR_MARCA[marca] ?? []), 'Outro'] : [];
+    const comMonitor = TIPOS_COM_MONITOR.includes(tipoEquipamento);
+    const semResponsavelPorStatus = statusEquipamento === 'estoque' || statusEquipamento === 'baixado';
+    const nomesResponsaveis = [...new Set(responsaveis.map((r) => r.nome.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    if (responsavelEscolhido && ![SEM_RESPONSAVEL, NOVO_RESPONSAVEL, ...nomesResponsaveis].includes(responsavelEscolhido)) nomesResponsaveis.push(responsavelEscolhido);
+    const tipoLista = TIPOS_EQUIPAMENTO.includes(tipoEquipamento) ? TIPOS_EQUIPAMENTO : [...TIPOS_EQUIPAMENTO, tipoEquipamento];
     return moldura(
       <Cabecalho
         titulo={editandoId ? 'Editar equipamento' : 'Novo equipamento'}
@@ -2325,48 +2480,84 @@ function TelaInicial() {
       />,
       <>
         <CampoTexto rotulo="Hostname" obrigatorio value={hostname} onChangeText={setHostname} placeholder="Ex: PC-FIN-023" autoCapitalize="characters" autoCorrect={false} />
-        <CampoTexto rotulo="Patrimônio" obrigatorio value={patrimonio} onChangeText={setPatrimonio} placeholder="Ex: PAT-00125" autoCapitalize="characters" autoCorrect={false} />
-        <Seletor rotulo="Marca" obrigatorio valor={marca} opcoes={MARCAS} placeholder="Selecione a marca" aoEscolher={setMarca} />
-        {marca === 'Outra' && <CampoTexto rotulo="Qual marca?" value={marcaOutra} onChangeText={setMarcaOutra} placeholder="Informe a marca" />}
-        <CampoTexto rotulo="Modelo" obrigatorio value={modelo} onChangeText={setModelo} placeholder="Ex: OptiPlex 7010" />
+        <CampoTexto rotulo="Patrimônio" obrigatorio={tipo === 'Proprio'} value={patrimonio} onChangeText={setPatrimonio} placeholder="Ex: PAT-00125" autoCapitalize="characters" autoCorrect={false} />
+        <Text style={e.ajuda}>{tipo === 'Proprio' ? 'Obrigatório para equipamentos próprios.' : 'Opcional para equipamentos locados.'}</Text>
+
+        <Seletor rotulo="Marca" obrigatorio valor={marca} opcoes={MARCAS} placeholder="Selecione a marca" aoEscolher={escolherMarca} />
+        {marca === 'Outra' && <CampoTexto rotulo="Qual marca?" obrigatorio value={marcaOutra} onChangeText={setMarcaOutra} placeholder="Informe a marca" />}
+        {marca !== 'Outra' && (
+          <Seletor
+            rotulo="Modelo" obrigatorio valor={modelo} opcoes={opcoesModelo} placeholder={marca ? 'Selecione o modelo' : 'Selecione a marca primeiro'}
+            desabilitado={!marca} aoEscolher={(v) => { animar(); setModelo(v); if (v !== 'Outro') setModeloOutro(''); }}
+          />
+        )}
+        {(modelo === 'Outro' || marca === 'Outra') && <CampoTexto rotulo="Informe o modelo" obrigatorio value={modeloOutro} onChangeText={setModeloOutro} placeholder="Ex: OptiPlex 7010" />}
+
         <CampoTexto rotulo="Número de série" obrigatorio value={numeroSerieDesktop} onChangeText={setNumeroSerieDesktop} placeholder="Ex: SN123456789" autoCapitalize="characters" autoCorrect={false} />
-        <Seletor rotulo="Tipo" obrigatorio valor={tipoEquipamento} opcoes={TIPOS_EQUIPAMENTO} placeholder="Selecione o tipo" aoEscolher={setTipoEquipamento} />
+        <Seletor rotulo="Tipo" obrigatorio valor={tipoEquipamento} opcoes={tipoLista} placeholder="Selecione o tipo" aoEscolher={escolherTipoEquipamento} />
+
+        {comMonitor && (
+          <>
+            <Rotulo texto="Número de série do monitor (opcional)" />
+            {monitores.map((numeroSerie, indice) => (
+              <View key={indice} style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8 }}>
+                <TextInput placeholderTextColor={cores.placeholder} style={[e.campo, { flex: 1 }]} placeholder={`Série do monitor ${indice + 1}`} autoCapitalize="characters" value={numeroSerie} onChangeText={(valor) => atualizarMonitor(indice, valor)} />
+                {monitores.length > 1 && (
+                  <Pressable accessibilityRole="button" accessibilityLabel={`Remover monitor ${indice + 1}`} onPress={() => { animar(); removerMonitor(indice); }} style={{ padding: 10 }}>
+                    <Icone nome="fechar" cor={cores.vermelhoTexto} tamanho={20} />
+                  </Pressable>
+                )}
+              </View>
+            ))}
+            <Pressable onPress={() => { animar(); adicionarMonitor(); }} accessibilityRole="button" style={{ paddingVertical: 4 }}><Text style={e.link}>+ Adicionar outro monitor</Text></Pressable>
+          </>
+        )}
 
         <Text style={e.rotulo}>Propriedade</Text>
         <View style={{ flexDirection: 'row' }}>
-          <Radio texto="Próprio" ativo={tipo === 'Proprio'} aoPressionar={() => setTipo('Proprio')} />
-          <Radio texto="Locado" ativo={tipo === 'Locado'} aoPressionar={() => setTipo('Locado')} />
+          <Radio texto="Próprio" ativo={tipo === 'Proprio'} aoPressionar={() => escolherPropriedade('Proprio')} />
+          <Radio texto="Locado" ativo={tipo === 'Locado'} aoPressionar={() => escolherPropriedade('Locado')} />
         </View>
 
-        {tipo === 'Locado' && (
-          <>
-            {contratos.length > 0 && <Seletor rotulo="Contrato de locação" valor={contratoEscolhido ? `${contratoEscolhido.fornecedor} • ${contratoEscolhido.numero}` : ''} opcoes={opcoesContrato} placeholder="Vincular a um contrato (opcional)" aoEscolher={escolherContratoVinculado} />}
-            <CampoTexto rotulo="Empresa locadora" obrigatorio value={empresaLocadora} onChangeText={setEmpresaLocadora} placeholder="Nome da empresa locadora" />
-            <CampoData rotulo="Vencimento do contrato" obrigatorio valor={vencimento} aoMudar={setVencimento} atalhos={[{ rotulo: '+6 meses', valor: somarMeses(dataParaTexto(new Date()), 6) }, { rotulo: '+1 ano', valor: somarMeses(dataParaTexto(new Date()), 12) }, { rotulo: '+2 anos', valor: somarMeses(dataParaTexto(new Date()), 24) }]} />
-          </>
-        )}
-
-        {!!editandoId && (
-          <>
-            <Text style={e.rotulo}>Situação</Text>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
-              {([['em_uso', 'Em uso'], ['estoque', 'Estoque'], ['manutencao', 'Manutenção']] as const).map(([valor, rotulo]) => (
-                <Radio key={valor} texto={rotulo} ativo={statusEquipamento === valor} aoPressionar={() => setStatusEquipamento(valor)} />
-              ))}
-            </View>
-          </>
-        )}
-
-        <Text style={e.rotulo}>Monitores (opcional)</Text>
-        {monitores.map((numeroSerie, indice) => (
-          <View key={indice} style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8 }}>
-            <TextInput placeholderTextColor={cores.placeholder} style={[e.campo, { flex: 1 }]} placeholder={`Série do monitor ${indice + 1}`} autoCapitalize="characters" value={numeroSerie} onChangeText={(valor) => atualizarMonitor(indice, valor)} />
-            <Pressable accessibilityRole="button" accessibilityLabel={`Remover monitor ${indice + 1}`} onPress={() => removerMonitor(indice)} style={{ padding: 10 }}>
-              <Icone nome="fechar" cor={cores.vermelhoTexto} tamanho={20} />
-            </Pressable>
+        {tipo === 'Locado' && (contratos.length === 0 ? (
+          <View style={e.secaoCartao}>
+            <Text style={e.secaoCartaoTitulo}>CONTRATO DE LOCAÇÃO</Text>
+            <Text style={e.ajuda}>Equipamentos locados precisam estar vinculados a um contrato, e ainda não há contratos cadastrados.</Text>
+            <Botao texto="Cadastrar contrato" tipo="secundario" aoPressionar={() => { vincularContratoNovo.current = true; abrirNovoContrato(); }} />
           </View>
+        ) : (
+          <>
+            <Seletor
+              rotulo="Contrato de locação" obrigatorio buscavel
+              valor={contratoEscolhido ? `${contratoEscolhido.fornecedor} • ${contratoEscolhido.numero}` : ''}
+              opcoes={contratos.map((c) => `${c.fornecedor} • ${c.numero}`)} placeholder="Buscar e selecionar o contrato" aoEscolher={escolherContratoVinculado}
+            />
+            {contratoEscolhido && (
+              <View style={[e.secaoCartao, { marginTop: 10 }]}>
+                <Text style={e.secaoCartaoTitulo}>DADOS DO CONTRATO</Text>
+                <View style={{ height: 8 }} />
+                <LinhaInfo icone="predio" rotulo="Locadora" valor={contratoEscolhido.fornecedor} />
+                <LinhaInfo icone="hash" rotulo="Número do contrato" valor={contratoEscolhido.numero} />
+                <LinhaInfo icone="calendario" rotulo="Vencimento" valor={dataApiParaTela(contratoEscolhido.data_vencimento)} acao={<Pilula texto={statusPorDias(diasAteVencimento(dataApiParaTela(contratoEscolhido.data_vencimento)))} tom={tomDoVencimento(diasAteVencimento(dataApiParaTela(contratoEscolhido.data_vencimento)))} />} />
+              </View>
+            )}
+            <Pressable onPress={() => { vincularContratoNovo.current = true; abrirNovoContrato(); }} accessibilityRole="button" style={{ paddingVertical: 8 }}><Text style={e.link}>+ Cadastrar novo contrato</Text></Pressable>
+          </>
         ))}
-        <Pressable onPress={adicionarMonitor} accessibilityRole="button" style={{ paddingVertical: 6 }}><Text style={e.link}>+ Adicionar monitor</Text></Pressable>
+
+        <Seletor
+          rotulo="Status inicial" obrigatorio valor={OPCOES_STATUS.find(([v]) => v === statusEquipamento)?.[1] ?? ''}
+          opcoes={OPCOES_STATUS.map(([, r]) => r)} placeholder="Selecione o status" aoEscolher={escolherStatus}
+        />
+        <Seletor
+          rotulo="Responsável" valor={semResponsavelPorStatus ? SEM_RESPONSAVEL : responsavelEscolhido}
+          opcoes={[SEM_RESPONSAVEL, ...nomesResponsaveis, NOVO_RESPONSAVEL]} placeholder="Sem responsável"
+          desabilitado={semResponsavelPorStatus} aoEscolher={escolherResponsavelForm}
+          ajuda={semResponsavelPorStatus ? 'Equipamentos disponíveis em estoque ou baixados ficam sem responsável.' : undefined}
+        />
+        {!semResponsavelPorStatus && responsavelEscolhido === NOVO_RESPONSAVEL && (
+          <CampoTexto rotulo="Nome do novo responsável" obrigatorio value={responsavelNovo} onChangeText={setResponsavelNovo} autoCapitalize="words" placeholder="Ex: Maria Oliveira" />
+        )}
 
         <Botao texto="Salvar" aoPressionar={() => void cadastrarEquipamento()} />
       </>,
@@ -2394,7 +2585,7 @@ function TelaInicial() {
             <View style={e.pilulasLinha}>
               <Pilula texto={locado ? 'Locado' : 'Próprio'} tom={locado ? 'azul' : 'verde'} />
               <View style={{ width: 8 }} />
-              <Pilula texto={rotuloStatus(item.status)} tom={item.status === 'manutencao' ? 'vermelha' : item.status === 'estoque' ? 'laranja' : 'verde'} />
+              <Pilula texto={rotuloStatus(item.status)} tom={tomStatus(item.status)} />
             </View>
           </View>
         </View>
@@ -2415,7 +2606,7 @@ function TelaInicial() {
         <LinhaInfo icone="chip" rotulo="Marca / Modelo" valor={[item.marca, item.modelo].filter(Boolean).join(' ')} />
         <LinhaInfo icone="monitor" rotulo="Tipo" valor={item.tipoEquipamento} />
         {locado && <LinhaInfo icone="predio" rotulo="Empresa locadora" valor={item.empresaLocadora} />}
-        {locado && <LinhaInfo icone="calendario" rotulo="Vencimento do contrato" valor={item.vencimento} />}
+        {locado && <LinhaInfo icone="calendario" rotulo="Vencimento do contrato" valor={vencimentoEfetivo(item)} />}
         {item.monitores.length > 0 && <LinhaInfo icone="monitor" rotulo="Monitores" valor={item.monitores.join(', ')} />}
 
         <Text style={e.tituloBloco}>Responsável</Text>
@@ -2440,46 +2631,74 @@ function TelaInicial() {
   // ---------- contratos ----------
 
   if (tela === 'contratos') {
-    const lista = contratos.map((c) => ({ c, dias: diasAteVencimento(dataApiParaTela(c.data_vencimento)) }));
+    const lista = contratos
+      .map((c) => ({ c, dias: diasAteVencimento(dataApiParaTela(c.data_vencimento)) }))
+      .sort((x, y) => (x.dias ?? 99999) - (y.dias ?? 99999)); // mais urgentes primeiro
     const vigentes = lista.filter((x) => x.dias === null || x.dias >= 0);
     const vencendo = lista.filter((x) => x.dias !== null && x.dias >= 0 && x.dias <= 90);
+    const vencidos = lista.filter((x) => x.dias !== null && x.dias < 0);
     const exibidos = filtroContratos === 'todos' ? lista : filtroContratos === 'vigentes' ? vigentes : vencendo;
     const abas: Array<['todos' | 'vigentes' | 'vencendo', string, number]> = [['todos', 'Todos', lista.length], ['vigentes', 'Vigentes', vigentes.length], ['vencendo', 'Vencendo', vencendo.length]];
+    const corStatus = (dias: number | null) => (statusPorDias(dias) === 'Vencido' ? cores.vermelhoTexto : statusPorDias(dias) === 'Atenção' ? '#E8890C' : '#22A559');
+    const fundoStatus = (dias: number | null) => (statusPorDias(dias) === 'Vencido' ? cores.vermelhoFundo : statusPorDias(dias) === 'Atenção' ? cores.laranjaFundo : cores.verdeFundo);
+    const textoStatus = (dias: number | null) => (statusPorDias(dias) === 'Vencido' ? cores.vermelhoTexto : statusPorDias(dias) === 'Atenção' ? cores.laranjaTexto : cores.verdeTexto);
     return moldura(
       <Cabecalho titulo="Contratos" aoVoltar={() => voltarTela()} direita={<BotaoIcone nome="mais2" aoPressionar={() => abrirNovoContrato()} rotulo="Novo contrato" />} />,
       <>
+        {contratos.length > 0 && (
+          <View style={e.resumoContratos}>
+            <View style={e.resumoContratoBox}><Text style={[e.resumoContratoNumero, { color: cores.verdeTexto }]}>{vigentes.length - vencendo.length}</Text><Text style={e.resumoContratoRotulo}>Em dia</Text></View>
+            <View style={e.resumoContratoBox}><Text style={[e.resumoContratoNumero, { color: cores.laranjaTexto }]}>{vencendo.length}</Text><Text style={e.resumoContratoRotulo}>A vencer (90 dias)</Text></View>
+            <View style={[e.resumoContratoBox, { marginRight: 0 }]}><Text style={[e.resumoContratoNumero, { color: cores.vermelhoTexto }]}>{vencidos.length}</Text><Text style={e.resumoContratoRotulo}>Vencidos</Text></View>
+          </View>
+        )}
         <View style={e.chips}>
           {abas.map(([id, rotulo, total]) => (
-            <Pressable key={id} onPress={() => setFiltroContratos(id)} accessibilityRole="button" accessibilityState={{ selected: filtroContratos === id }} style={[e.chip, filtroContratos === id && e.chipAtivo]}>
+            <Pressable key={id} onPress={() => { animar(); setFiltroContratos(id); }} accessibilityRole="button" accessibilityState={{ selected: filtroContratos === id }} style={({ pressed }) => [e.chip, filtroContratos === id && e.chipAtivo, pressed && e.pressionado]}>
               <Text style={[e.chipTexto, filtroContratos === id && e.chipTextoAtivo]}>{rotulo} ({total})</Text>
             </Pressable>
           ))}
         </View>
+        <View style={{ height: 6 }} />
         {exibidos.length === 0 ? (
           <View style={[e.cartao, e.vazio]}>
             <Icone nome="arquivo" cor={cores.azul} tamanho={30} />
             <Text style={e.vazioTitulo}>{contratos.length ? 'Nenhum contrato neste filtro' : 'Nenhum contrato cadastrado'}</Text>
-            <Text style={e.vazioTexto}>Cadastre os contratos com fornecedor, número e vigência para acompanhar os vencimentos.</Text>
-            <Botao texto="Novo contrato" aoPressionar={() => abrirNovoContrato()} />
+            <Text style={e.vazioTexto}>{contratos.length ? 'Escolha outro filtro para ver os demais contratos.' : 'Cadastre os contratos com fornecedor, número e vigência para acompanhar os vencimentos.'}</Text>
+            {contratos.length === 0 && <Botao texto="Novo contrato" aoPressionar={() => abrirNovoContrato()} />}
           </View>
-        ) : (
-          <View style={[e.cartao, { paddingVertical: 4 }]}>
-            {exibidos.map(({ c, dias }, indice) => {
-              const status = statusPorDias(dias);
-              return (
-                <Pressable key={c.id} onPress={() => abrirContrato(c)} accessibilityRole="button" accessibilityLabel={`Abrir contrato ${c.numero} de ${c.fornecedor}`} style={[e.linhaContrato, indice > 0 && e.linhaVencimentoBorda]}>
-                  <View style={e.iconeQuadro}><Icone nome="cartaoContrato" tamanho={20} /></View>
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text style={e.contratoFornecedor} numberOfLines={1}>{c.fornecedor}</Text>
-                    <Text style={e.contratoNumero}>{c.numero}</Text>
-                    <Text style={[e.contratoPrazo, { color: corDoPrazo(dias, cores) }]}>{textoPrazo(dias)}</Text>
+        ) : exibidos.map(({ c, dias }) => {
+          const status = statusPorDias(dias);
+          return (
+            <Pressable
+              key={c.id}
+              onPress={() => abrirContrato(c)}
+              accessibilityRole="button"
+              accessibilityLabel={`Contrato ${c.numero} de ${c.fornecedor}, ${status}, ${textoPrazo(dias)}`}
+              style={({ pressed }) => [e.cartaoContratoItem, pressed && e.cartaoContratoItemPress]}
+            >
+              <View style={[e.acentoContrato, { backgroundColor: corStatus(dias) }]} />
+              <View style={e.corpoContratoItem}>
+                <View style={e.iconeQuadro}><Icone nome="cartaoContrato" tamanho={20} /></View>
+                <View style={e.contratoDados}>
+                  <Text style={e.contratoFornecedor} numberOfLines={1}>{c.fornecedor}</Text>
+                  <Text style={e.contratoNumero} numberOfLines={1}>{c.numero} • até {dataApiParaTela(c.data_vencimento) || '—'}</Text>
+                  <View style={e.contratoLinhaPrazo}>
+                    <Icone nome="relogio" cor={textoStatus(dias)} tamanho={14} />
+                    <Text style={[e.contratoPrazo, { color: textoStatus(dias), marginTop: 0, marginLeft: 5 }]}>{textoPrazo(dias)}</Text>
                   </View>
-                  <Pilula texto={status} tom={tomDoVencimento(dias)} />
-                </Pressable>
-              );
-            })}
-          </View>
-        )}
+                </View>
+                <View style={e.contratoLado}>
+                  <View style={[e.seloContrato, { backgroundColor: fundoStatus(dias) }]}>
+                    <View style={[e.seloContratoPonto, { backgroundColor: textoStatus(dias) }]} />
+                    <Text style={[e.pilulaTexto, { color: textoStatus(dias) }]}>{status}</Text>
+                  </View>
+                  <Icone nome="direita" cor={cores.secundario} tamanho={18} />
+                </View>
+              </View>
+            </Pressable>
+          );
+        })}
       </>,
     );
   }
@@ -2546,7 +2765,7 @@ function TelaInicial() {
 
   if (tela === 'contratoForm') {
     return moldura(
-      <Cabecalho titulo={contratoEditandoId ? 'Editar contrato' : 'Novo contrato'} aoVoltar={() => { limparFormularioContrato(); voltarTela(); }} />,
+      <Cabecalho titulo={contratoEditandoId ? 'Editar contrato' : 'Novo contrato'} aoVoltar={() => { vincularContratoNovo.current = false; limparFormularioContrato(); voltarTela(); }} />,
       <>
         <CampoTexto rotulo="Fornecedor" obrigatorio value={contratoFornecedor} onChangeText={setContratoFornecedor} placeholder="Nome da empresa fornecedora" />
         <CampoTexto rotulo="Número do contrato" obrigatorio value={contratoNumero} onChangeText={setContratoNumero} placeholder="Ex: CT-2026-001" autoCapitalize="characters" />
@@ -2729,7 +2948,7 @@ function TelaInicial() {
   if (tela === 'perfil') {
     const linhas: Array<{ icone: NomeIcone; texto: string; acao: () => void; perigo?: boolean }> = [
       { icone: 'editar', texto: 'Editar perfil', acao: () => navegarPara('editarPerfil') },
-      { icone: 'cadeado', texto: 'Alterar senha', acao: () => { setSenhaAtual(''); setNovaSenha(''); setConfirmarNovaSenha(''); navegarPara('alterarSenha'); } },
+      { icone: 'cadeado', texto: 'Alterar senha', acao: iniciarTrocaSenha },
       { icone: 'sino', texto: 'Notificações', acao: () => navegarPara('notificacoes') },
       { icone: 'lua', texto: `Aparência: ${modo === 'sistema' ? 'automática' : modo === 'escuro' ? 'escura' : 'clara'}`, acao: () => setTemaAberto(true) },
       ...(tipoInstituicaoAtual === 'profissional' ? [{ icone: 'usuarios' as NomeIcone, texto: 'Minha equipe', acao: () => navegarPara('equipe') }] : []),
@@ -2781,21 +3000,6 @@ function TelaInicial() {
         <CampoTexto rotulo="Nome completo" obrigatorio value={nomePerfil} onChangeText={setNomePerfil} autoCapitalize="words" placeholder="Seu nome" />
         <CampoTexto rotulo="E-mail" obrigatorio value={emailPerfil} onChangeText={setEmailPerfil} keyboardType="email-address" autoCapitalize="none" placeholder="seu@email.com" />
         <Botao texto="Salvar alterações" aoPressionar={() => void salvarPerfil()} />
-      </>,
-    );
-  }
-
-  if (tela === 'alterarSenha') {
-    return moldura(
-      <Cabecalho titulo="Alterar senha" aoVoltar={() => voltarTela()} />,
-      <>
-        <Text style={e.ajuda}>A nova senha precisa ter pelo menos 8 caracteres, com letras e números.{API_CENTRAL_ATIVA ? ' Depois da alteração, os outros dispositivos precisarão entrar novamente.' : ''}</Text>
-        <CampoSenha rotulo="Senha atual" valor={senhaAtual} aoMudar={setSenhaAtual} placeholder="Digite a senha atual" />
-        <CampoSenha rotulo="Nova senha" novo valor={novaSenha} aoMudar={setNovaSenha} placeholder="Crie a nova senha" />
-        <RequisitosSenha senha={novaSenha} />
-        <CampoSenha rotulo="Confirmar nova senha" novo valor={confirmarNovaSenha} aoMudar={setConfirmarNovaSenha} placeholder="Repita a nova senha" aoEnviar={() => void alterarSenhaUsuario()} />
-        <AvisoConfirmacao senha={novaSenha} confirmacao={confirmarNovaSenha} />
-        <Botao texto={alterandoSenha ? 'Alterando…' : 'Alterar senha'} aoPressionar={() => void alterarSenhaUsuario()} desabilitado={alterandoSenha} />
       </>,
     );
   }

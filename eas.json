@@ -5,7 +5,13 @@
       "distribution": "internal",
       "android": { "buildType": "apk" },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://COLE-AQUI-A-URL-DO-RENDER.onrender.com"
+        "EXPO_PUBLIC_API_URL": "https://techtag-api.onrender.com"
+      }
+    },
+    "production": {
+      "android": { "buildType": "apk" },
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://techtag-api.onrender.com"
       }
     }
   }

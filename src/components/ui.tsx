@@ -137,23 +137,33 @@ export function AvisoConfirmacao({ senha, confirmacao }: { senha: string; confir
 }
 
 /** Lista suspensa (select) que abre uma folha com as opções. */
-export function Seletor(props: { rotulo: string; obrigatorio?: boolean; valor: string; opcoes: string[]; placeholder: string; aoEscolher: (v: string) => void }) {
+export function Seletor(props: { rotulo: string; obrigatorio?: boolean; valor: string; opcoes: string[]; placeholder: string; aoEscolher: (v: string) => void; desabilitado?: boolean; ajuda?: string; buscavel?: boolean }) {
   const { e, cores } = useTema();
   const [aberto, setAberto] = useState(false);
+  const [filtro, setFiltro] = useState('');
+  const visiveis = props.opcoes.filter((o) => !filtro.trim() || o.toLowerCase().includes(filtro.trim().toLowerCase()));
   const insets = useSafeAreaInsets();
   return (
     <>
       <Rotulo texto={props.rotulo} obrigatorio={props.obrigatorio} />
-      <Pressable onPress={() => setAberto(true)} accessibilityRole="button" accessibilityLabel={`${props.rotulo}: ${props.valor || 'não selecionado'}`} style={e.campoSeletor}>
+      <Pressable disabled={props.desabilitado} onPress={() => { setFiltro(''); setAberto(true); }} accessibilityRole="button" accessibilityState={{ disabled: !!props.desabilitado }} accessibilityLabel={`${props.rotulo}: ${props.valor || 'não selecionado'}`} style={[e.campoSeletor, props.desabilitado && e.botaoDesabilitado]}>
         <Text style={[e.campoSeletorTexto, !props.valor && e.campoSeletorVazio]}>{props.valor || props.placeholder}</Text>
         <Icone nome="baixo" cor={cores.secundario} tamanho={18} />
       </Pressable>
+      {!!props.ajuda && <Text style={e.ajuda}>{props.ajuda}</Text>}
       <Modal visible={aberto} transparent animationType="fade" onRequestClose={() => setAberto(false)}>
         <Pressable style={e.modalFundo} onPress={() => setAberto(false)} accessibilityLabel="Fechar lista">
           <Pressable style={[e.modalFolha, { paddingBottom: 20 + insets.bottom }]} onPress={() => undefined}>
             <Text style={e.modalTitulo}>{props.rotulo}</Text>
-            <ScrollView>
-              {props.opcoes.map((opcao) => (
+            {props.buscavel && (
+              <View style={[e.campoBusca, { marginHorizontal: 18, marginBottom: 8 }]}>
+                <Icone nome="busca" cor={cores.secundario} tamanho={18} />
+                <TextInput style={e.campoBuscaInput} value={filtro} onChangeText={setFiltro} placeholder="Buscar por fornecedor ou número" placeholderTextColor={cores.placeholder} autoCorrect={false} accessibilityLabel="Buscar na lista" />
+              </View>
+            )}
+            <ScrollView keyboardShouldPersistTaps="handled">
+              {visiveis.length === 0 && <Text style={[e.ajuda, { paddingHorizontal: 18, paddingVertical: 12 }]}>Nenhum resultado para a busca.</Text>}
+              {visiveis.map((opcao) => (
                 <Pressable key={opcao} onPress={() => { props.aoEscolher(opcao); setAberto(false); }} style={e.modalOpcao} accessibilityRole="button">
                   <Text style={[e.modalOpcaoTexto, opcao === props.valor && e.modalOpcaoAtivaTexto]}>{opcao}</Text>
                   {opcao === props.valor && <Icone nome="check" cor={cores.azul} tamanho={18} />}
