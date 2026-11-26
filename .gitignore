@@ -1,0 +1,41 @@
+# Dependências
+node_modules/
+
+# Expo e Metro
+.expo/
+dist/
+web-build/
+.metro-health-check*
+expo-env.d.ts
+
+# Arquivos nativos e certificados
+.kotlin/
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+*.pem
+/ios
+/android
+
+# Configurações locais e segredos
+.env
+.env.*
+!.env.example
+server/.env
+server/.env.*
+!server/.env.example
+
+# Logs, cache e sistema
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+*.log
+*.tsbuildinfo
+coverage/
+.DS_Store
+Thumbs.db
+
+src/app/index.tsx.bak

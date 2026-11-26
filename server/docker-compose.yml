@@ -1,0 +1,22 @@
+# Somente para desenvolvimento local. Em produção, use credenciais fortes e rede privada.
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: techtag-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: techtag
+      POSTGRES_USER: techtag_app
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no .env do diretório server}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - techtag_pgdata:/var/lib/postgresql/data
+      - ./sql/schema.postgresql.sql:/docker-entrypoint-initdb.d/001-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U techtag_app -d techtag"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+volumes:
+  techtag_pgdata:
