@@ -274,6 +274,10 @@ function TelaInicial() {
   const [pendenciasSync, setPendenciasSync] = useState(0);
   const [servidorOnline, setServidorOnline] = useState<boolean | null>(null);
   const [entrando, setEntrando] = useState(false);
+  const [dicaPrimeiroAcesso, setDicaPrimeiroAcesso] = useState(false);
+  const credenciaisSegundoPlano = useRef<{ email: string; senha: string } | null>(null);
+  const reautenticando = useRef(false);
+  const reautenticarRef = useRef<() => Promise<void>>(async () => undefined);
   const [sincronizando, setSincronizando] = useState(false);
   const [emailLogado, setEmailLogado] = useState('');
   const [nomePerfil, setNomePerfil] = useState('');
@@ -374,7 +378,7 @@ function TelaInicial() {
         await banco.runAsync('DELETE FROM fila_sincronizacao WHERE id = ?;', op.id);
       } catch (e) {
         await banco.runAsync('UPDATE fila_sincronizacao SET tentativas = tentativas + 1, ultimo_erro = ? WHERE id = ?;', e instanceof Error ? e.message : 'Falha de conexão', op.id);
-        break;
+        if (ehErroDeConexao(e)) break; // sem conexão: tenta tudo de novo depois; erro da API: segue para as próximas
       }
     }
     const restante = await banco.getFirstAsync<{ total: number }>('SELECT COUNT(*) AS total FROM fila_sincronizacao;');
@@ -424,7 +428,11 @@ function TelaInicial() {
   useEffect(() => {
     if (!API_CENTRAL_ATIVA || !banco || !usuarioLogado) return;
     void contarPendencias().then(setPendenciasSync);
-    const timer = setInterval(() => { void servidorAtivo().then(setServidorOnline); void sincronizarFila(); }, 12000);
+    const timer = setInterval(() => {
+      void servidorAtivo().then(setServidorOnline);
+      if (credenciaisSegundoPlano.current) void reautenticarRef.current();
+      void sincronizarFila();
+    }, 12000);
     void servidorAtivo(TEMPO_LONGO_MS).then(setServidorOnline); // acorda a API gratuita assim que o app abre
     void sincronizarFila();
     return () => clearInterval(timer);
@@ -477,11 +485,12 @@ function TelaInicial() {
     }
   }
 
-  async function carregarDadosInstituicaoInterno(idInstituicao: string) {
+  async function carregarDadosInstituicaoInterno(idInstituicao: string, usarRede = true) {
     if (API_CENTRAL_ATIVA) {
       let registros: any[]; let historico: Evento[]; let contratosRemotos: Contrato[]; let responsaveisRemotos: Responsavel[];
       let sessao: Pick<SessaoApi, 'usuario' | 'instituicao'>;
       try {
+        if (!usarRede) throw new Error('somente cache');
         [registros, historico, contratosRemotos, responsaveisRemotos, sessao] = await Promise.all([
           requisicaoApi<any[]>('/api/equipamentos'), requisicaoApi<Evento[]>('/api/historico'),
           requisicaoApi<Contrato[]>('/api/contratos'), requisicaoApi<Responsavel[]>('/api/responsaveis'),
@@ -624,7 +633,7 @@ function TelaInicial() {
         setPapelUsuario(sessao.usuario.papel); setInstituicaoId(sessao.instituicao.id); setNomeInstituicaoAtual(sessao.instituicao.nome); setTipoInstituicaoAtual(sessao.instituicao.tipo); setCodigoConviteAtual(sessao.instituicao.codigo_convite || '');
         await carregarDadosInstituicao(sessao.instituicao.id);
         setNomeUsuario(''); setEmailUsuario(''); setSenhaUsuario(''); setNomeInstituicaoCadastro(''); setCodigoConviteCadastro(''); navegarPara('inicio');
-        Alert.alert('Cadastro concluído', sessao.instituicao.codigo_convite ? `Instituição ${sessao.instituicao.nome} criada. Código de convite: ${sessao.instituicao.codigo_convite}` : `Conta criada para ${sessao.instituicao.nome}.`);
+        Alert.alert('Cadastro concluído', sessao.instituicao.codigo_convite ? `Instituição ${sessao.instituicao.nome} criada e salva no banco central.\nCódigo de convite: ${sessao.instituicao.codigo_convite}` : `Conta criada para ${sessao.instituicao.nome} e salva no banco central.`);
       } catch (erro) { Alert.alert('Não foi possível cadastrar', erro instanceof Error ? erro.message : 'Verifique os dados e tente novamente.'); }
       return;
     }
@@ -685,6 +694,49 @@ function TelaInicial() {
     }
   }
 
+  function aplicarSessaoLocal(sessao: SessaoApi) {
+    configurarToken(sessao.token);
+    setUsuarioLogado(sessao.usuario.nome); setEmailLogado(sessao.usuario.email); setNomePerfil(sessao.usuario.nome); setEmailPerfil(sessao.usuario.email);
+    setPapelUsuario(sessao.usuario.papel); setInstituicaoId(sessao.instituicao.id); setNomeInstituicaoAtual(sessao.instituicao.nome);
+    setTipoInstituicaoAtual(sessao.instituicao.tipo); setCodigoConviteAtual(sessao.instituicao.codigo_convite || '');
+  }
+
+  /** Guarda a credencial (só o hash) e a sessão para o login imediato nos próximos acessos. */
+  async function salvarCredencialOffline(sessao: SessaoApi, senha: string) {
+    const salt = await gerarSalt();
+    const hash = await calcularHash(salt, senha);
+    await banco?.runAsync('INSERT INTO autenticacao_offline (email, salt, senha_hash, sessao, atualizado_em) VALUES (?, ?, ?, ?, ?) ON CONFLICT(email) DO UPDATE SET salt=excluded.salt, senha_hash=excluded.senha_hash, sessao=excluded.sessao, atualizado_em=excluded.atualizado_em;', sessao.usuario.email, salt, hash, JSON.stringify(sessao), new Date().toISOString());
+  }
+
+  /** Depois do login imediato, confirma a conta no servidor (token novo, papel e instituição atuais) e sincroniza. */
+  async function reautenticarEmSegundoPlano() {
+    const credencial = credenciaisSegundoPlano.current;
+    if (!credencial || reautenticando.current || !banco) return;
+    reautenticando.current = true;
+    try {
+      const sessao = await requisicaoApi<SessaoApi>('/api/auth/login', { method: 'POST', body: JSON.stringify(credencial) }, TEMPO_LONGO_MS);
+      credenciaisSegundoPlano.current = null;
+      configurarToken(sessao.token);
+      await guardarCache(`sessao:${sessao.instituicao.id}`, sessao);
+      await salvarCredencialOffline(sessao, credencial.senha);
+      aplicarSessaoLocal(sessao);
+      setServidorOnline(true);
+      // Só atualiza a tela com os dados do servidor se não houver alterações offline esperando envio (para não sobrescrevê-las).
+      if ((await contarPendencias()) === 0) await carregarDadosInstituicao(sessao.instituicao.id);
+      void sincronizarFila();
+    } catch (erro) {
+      if (ehErroDeConexao(erro)) return; // sem conexão: tenta de novo no próximo ciclo
+      credenciaisSegundoPlano.current = null;
+      await banco.runAsync('DELETE FROM autenticacao_offline WHERE email = ? COLLATE NOCASE;', credencial.email);
+      Alert.alert('Entre novamente', `${erro instanceof Error ? erro.message : 'O servidor não reconheceu esta conta.'}\n\nSua sessão neste aparelho foi encerrada. Se a conta foi criada só neste aparelho (modo local), ela não existe no banco central.`);
+      sairUsuario();
+    } finally {
+      reautenticando.current = false;
+    }
+  }
+
+  useEffect(() => { reautenticarRef.current = reautenticarEmSegundoPlano; });
+
   async function entrarUsuario() {
     if (!banco) {
       Alert.alert('Aguarde', 'O banco de dados ainda está carregando.');
@@ -699,34 +751,37 @@ function TelaInicial() {
     }
 
     if (API_CENTRAL_ATIVA) {
+      setEntrando(true);
       try {
-        setEntrando(true);
+        // Login imediato: se este aparelho já conhece a conta, entra na hora com a sessão salva e confirma com o servidor em segundo plano.
+        const local = await banco.getFirstAsync<{ salt: string; senha_hash: string; sessao: string }>('SELECT salt, senha_hash, sessao FROM autenticacao_offline WHERE email = ? COLLATE NOCASE;', email);
+        if (local && (await calcularHash(local.salt, senhaUsuario)) === local.senha_hash) {
+          const sessaoSalva = JSON.parse(local.sessao) as SessaoApi;
+          aplicarSessaoLocal(sessaoSalva);
+          try { await carregarDadosInstituicaoInterno(sessaoSalva.instituicao.id, false); } catch { /* ainda sem cache: os dados chegam na sincronização */ }
+          credenciaisSegundoPlano.current = { email, senha: senhaUsuario };
+          setEmailUsuario(''); setSenhaUsuario(''); navegarPara('inicio');
+          void reautenticarRef.current();
+          return;
+        }
+        // Primeiro acesso neste aparelho (ou senha diferente da salva): precisa confirmar com o servidor.
+        setDicaPrimeiroAcesso(true);
         const sessao = await requisicaoApi<SessaoApi>('/api/auth/login', { method: 'POST', body: JSON.stringify({ email, senha: senhaUsuario }) }, TEMPO_LONGO_MS);
         configurarToken(sessao.token);
         await guardarCache(`sessao:${sessao.instituicao.id}`, sessao);
-        const saltOffline = await gerarSalt();
-        const hashOffline = await calcularHash(saltOffline, senhaUsuario);
-        await banco?.runAsync('INSERT INTO autenticacao_offline (email, salt, senha_hash, sessao, atualizado_em) VALUES (?, ?, ?, ?, ?) ON CONFLICT(email) DO UPDATE SET salt=excluded.salt, senha_hash=excluded.senha_hash, sessao=excluded.sessao, atualizado_em=excluded.atualizado_em;', sessao.usuario.email, saltOffline, hashOffline, JSON.stringify(sessao), new Date().toISOString());
-        setUsuarioLogado(sessao.usuario.nome); setEmailLogado(sessao.usuario.email); setNomePerfil(sessao.usuario.nome); setEmailPerfil(sessao.usuario.email);
-        setPapelUsuario(sessao.usuario.papel); setInstituicaoId(sessao.instituicao.id); setNomeInstituicaoAtual(sessao.instituicao.nome); setTipoInstituicaoAtual(sessao.instituicao.tipo); setCodigoConviteAtual(sessao.instituicao.codigo_convite || '');
+        await salvarCredencialOffline(sessao, senhaUsuario);
+        aplicarSessaoLocal(sessao);
         await carregarDadosInstituicao(sessao.instituicao.id);
+        setServidorOnline(true);
         setEmailUsuario(''); setSenhaUsuario(''); navegarPara('inicio');
       } catch (erro) {
-        // A API respondeu com um erro (senha incorreta, conta inexistente, bloqueio...): mostra o motivo real, sem tentar o modo offline.
-        if (!ehErroDeConexao(erro)) { Alert.alert('Login não realizado', erro instanceof Error ? erro.message : 'E-mail ou senha inválidos.'); return; }
-        try {
-          const local = await banco?.getFirstAsync<{ salt: string; senha_hash: string; sessao: string }>('SELECT salt, senha_hash, sessao FROM autenticacao_offline WHERE email = ? COLLATE NOCASE;', email);
-          if (!local || await calcularHash(local.salt, senhaUsuario) !== local.senha_hash) throw new Error('Não foi possível conectar ao servidor e este aparelho ainda não tem sessão offline para esse usuário. Conecte-se à internet e entre primeiro online (se o servidor estava em repouso, aguarde 1 minuto e tente de novo).');
-          const sessao = JSON.parse(local.sessao) as SessaoApi;
-          configurarToken(sessao.token);
-          setUsuarioLogado(sessao.usuario.nome); setEmailLogado(sessao.usuario.email); setNomePerfil(sessao.usuario.nome); setEmailPerfil(sessao.usuario.email);
-          setPapelUsuario(sessao.usuario.papel); setInstituicaoId(sessao.instituicao.id); setNomeInstituicaoAtual(sessao.instituicao.nome); setTipoInstituicaoAtual(sessao.instituicao.tipo); setCodigoConviteAtual(sessao.instituicao.codigo_convite || '');
-          await carregarDadosInstituicao(sessao.instituicao.id);
-          setEmailUsuario(''); setSenhaUsuario(''); navegarPara('inicio');
-          Alert.alert('Modo offline', 'Sessão local validada. Alterações serão sincronizadas quando a conexão voltar.');
-        } catch (offlineErro) { Alert.alert('Login não realizado', offlineErro instanceof Error ? offlineErro.message : (erro instanceof Error ? erro.message : 'E-mail ou senha inválidos.')); }
+        const mensagem = erro instanceof Error ? erro.message : 'E-mail ou senha inválidos.';
+        Alert.alert('Login não realizado', ehErroDeConexao(erro)
+          ? 'Primeiro acesso neste aparelho: é preciso conexão com o servidor. Verifique a internet e tente de novo (se o servidor estava em repouso, aguarde 1 minuto).'
+          : mensagem);
       } finally {
         setEntrando(false);
+        setDicaPrimeiroAcesso(false);
       }
       return;
     }
@@ -789,6 +844,7 @@ function TelaInicial() {
   }
 
   function sairUsuario() {
+    credenciaisSegundoPlano.current = null;
     configurarToken(null);
     setUsuarioLogado(null);
     setEmailLogado('');
@@ -1900,6 +1956,14 @@ function TelaInicial() {
     return (
       <View style={e.raiz}>
         <StatusBar style="light" />
+        {API_CENTRAL_ATIVA && !!usuarioLogado && servidorOnline !== null && (
+          <View
+            pointerEvents="none"
+            accessible
+            accessibilityLabel={`${servidorOnline ? 'Conectado ao banco central' : 'Sem conexão, modo offline'}${sincronizando ? ', sincronizando' : ''}${pendenciasSync > 0 ? `, ${pendenciasSync} alteração(ões) pendente(s)` : ''}`}
+            style={{ position: 'absolute', top: insets.top, left: 0, right: 0, height: 4, zIndex: 10, backgroundColor: servidorOnline ? '#22C55E' : '#F5B301' }}
+          />
+        )}
         {cabecalho}
         {opcoes.rolar === false
           ? <View style={e.corpo}>{corpo}</View>
@@ -2068,7 +2132,8 @@ function TelaInicial() {
             </Pressable>
           </View>
 
-          <Botao texto={entrando ? 'Entrando… (pode levar até 1 min)' : 'Entrar'} aoPressionar={() => void entrarUsuario()} desabilitado={entrando} />
+          <Botao texto={entrando ? 'Entrando…' : 'Entrar'} aoPressionar={() => void entrarUsuario()} desabilitado={entrando} />
+          {dicaPrimeiroAcesso && <Text style={[e.ajuda, { textAlign: 'center' }]}>Primeiro acesso neste aparelho: conectando ao servidor. Pode levar até 1 minuto.</Text>}
 
           <Pressable
             onPress={() => { setEmailRecuperacao(emailUsuario.trim().toLowerCase()); setCodigoEnviado(false); setCodigoRecuperacao(''); navegarPara('recuperarSenha'); }}
@@ -2351,25 +2416,6 @@ function TelaInicial() {
             );
           })}
         </View>
-        {API_CENTRAL_ATIVA && (
-          <View style={[e.cartao, { marginTop: 12, marginBottom: 0 }]}>
-            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-              <View style={[e.seloContratoPonto, { marginRight: 10, backgroundColor: servidorOnline === false ? '#E8890C' : servidorOnline ? '#22A559' : cores.secundario }]} />
-              <View style={{ flex: 1, marginRight: 8 }}>
-                <Text style={e.linhaTitulo}>{servidorOnline === false ? 'Modo offline' : servidorOnline ? 'Online' : 'Verificando conexão…'}</Text>
-                <Text style={e.linhaSub}>
-                  {sincronizando ? 'Sincronizando alterações…'
-                    : pendenciasSync > 0 ? `${pendenciasSync} alteração(ões) aguardando envio ao banco central`
-                      : servidorOnline === false ? 'Pode continuar usando: as alterações são enviadas quando a conexão voltar.'
-                        : 'Dados sincronizados com o banco central'}
-                </Text>
-              </View>
-              <Pressable onPress={() => { void servidorAtivo(TEMPO_LONGO_MS).then(setServidorOnline); void sincronizarFila(); }} accessibilityRole="button" accessibilityLabel="Sincronizar agora" hitSlop={8}>
-                <Text style={e.link}>Sincronizar</Text>
-              </Pressable>
-            </View>
-          </View>
-        )}
         <View style={{ height: 24 }} />
       </>,
       { semPadding: true, semPainel: true },
@@ -2636,20 +2682,18 @@ function TelaInicial() {
     return moldura(
       <Cabecalho titulo="Contratos" aoVoltar={() => voltarTela()} direita={isAdmin ? <BotaoIcone nome="mais2" aoPressionar={() => abrirNovoContrato()} rotulo="Novo contrato" /> : undefined} />,
       <>
-        {contratos.length > 0 && (
-          <View style={e.resumoContratos}>
-            <View style={e.resumoContratoBox}><Text style={[e.resumoContratoNumero, { color: cores.verdeTexto }]}>{vigentes.length - vencendo.length}</Text><Text style={e.resumoContratoRotulo} numberOfLines={1}>Em dia</Text></View>
-            <View style={e.resumoContratoBox}><Text style={[e.resumoContratoNumero, { color: cores.laranjaTexto }]}>{vencendo.length}</Text><Text style={e.resumoContratoRotulo} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>A vencer</Text></View>
-            <View style={[e.resumoContratoBox, { marginRight: 0 }]}><Text style={[e.resumoContratoNumero, { color: cores.vermelhoTexto }]}>{vencidos.length}</Text><Text style={e.resumoContratoRotulo} numberOfLines={1}>Vencidos</Text></View>
-          </View>
-        )}
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={e.chips}>
-          {abas.map(([id, rotulo, total]) => (
-            <Pressable key={id} onPress={() => { animar(); setFiltroContratos(id); }} accessibilityRole="button" accessibilityState={{ selected: filtroContratos === id }} style={({ pressed }) => [e.chip, filtroContratos === id && e.chipAtivo, pressed && e.pressionado]}>
-              <Text style={[e.chipTexto, filtroContratos === id && e.chipTextoAtivo]}>{rotulo} ({total})</Text>
-            </Pressable>
-          ))}
-        </ScrollView>
+        <View style={e.segmentosContratos}>
+          {abas.map(([id, rotulo, total]) => {
+            const ativo = filtroContratos === id;
+            const corNumero = id === 'vigentes' ? cores.verdeTexto : id === 'vencendo' ? cores.laranjaTexto : id === 'vencidos' ? cores.vermelhoTexto : cores.titulo;
+            return (
+              <Pressable key={id} onPress={() => { animar(); setFiltroContratos(id); }} accessibilityRole="button" accessibilityState={{ selected: ativo }} accessibilityLabel={`${rotulo}: ${total}`} style={({ pressed }) => [e.segmentoContrato, ativo && e.segmentoContratoAtivo, pressed && e.pressionado]}>
+                <Text style={[e.segmentoContratoNumero, { color: corNumero }]}>{total}</Text>
+                <Text style={[e.segmentoContratoRotulo, ativo && { color: cores.titulo }]} numberOfLines={1}>{rotulo}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
         <View style={{ height: 6 }} />
         {exibidos.length === 0 ? (
           <View style={[e.cartao, e.vazio]}>
@@ -3006,14 +3050,14 @@ function TelaInicial() {
               <Text style={e.menuTexto}>Vencimentos de contratos</Text>
               <Text style={e.ajuda}>Avisa quando faltarem 90 dias ou menos.</Text>
             </View>
-            <Switch value={alertasVencimento} onValueChange={(v) => definirAlerta('alerta_vencimento', v)} trackColor={{ true: cores.azulPreench, false: cores.linha }} accessibilityLabel="Alertas de vencimento de contratos" />
+            <Switch value={alertasVencimento} onValueChange={(v) => definirAlerta('alerta_vencimento', v)} thumbColor="#FFFFFF" ios_backgroundColor={cores.linha} trackColor={{ true: cores.azulPreench, false: cores.linha }} accessibilityLabel="Alertas de vencimento de contratos" />
           </View>
           <View style={[e.menuLinha, e.menuLinhaBorda]}>
             <View style={{ flex: 1 }}>
               <Text style={e.menuTexto}>Equipamentos sem responsável</Text>
               <Text style={e.ajuda}>Avisa quando houver equipamentos sem pessoa vinculada.</Text>
             </View>
-            <Switch value={alertasSemResponsavel} onValueChange={(v) => definirAlerta('alerta_sem_responsavel', v)} trackColor={{ true: cores.azulPreench, false: cores.linha }} accessibilityLabel="Alertas de equipamentos sem responsável" />
+            <Switch value={alertasSemResponsavel} onValueChange={(v) => definirAlerta('alerta_sem_responsavel', v)} thumbColor="#FFFFFF" ios_backgroundColor={cores.linha} trackColor={{ true: cores.azulPreench, false: cores.linha }} accessibilityLabel="Alertas de equipamentos sem responsável" />
           </View>
         </View>
       {totalAlertas === 0 ? (

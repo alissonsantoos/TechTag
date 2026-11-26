@@ -16,6 +16,8 @@ Aplicativo mobile (React Native + Expo SDK 58 + TypeScript) para controlar equip
 
 ## Modos de funcionamento
 
+No modo central o login é imediato: o aparelho que já entrou uma vez guarda a conta (só o hash da senha) e a sessão, entra na hora mesmo sem internet ou com o servidor em repouso, e confirma com o servidor em segundo plano. Uma faixa no topo da tela indica a conexão: verde = online, amarelo = offline (as alterações ficam numa fila e sincronizam sozinhas). O primeiro acesso em um aparelho novo precisa de conexão.
+
 | Modo | Como ativar | Onde ficam os dados |
 |---|---|---|
 | Local | `EXPO_PUBLIC_API_URL` vazia | SQLite do aparelho (`techtag.db`) |
