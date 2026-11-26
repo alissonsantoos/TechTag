@@ -7,6 +7,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import type * as SQLite from 'expo-sqlite';
+import Preferencias from 'expo-sqlite/kv-store';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -20,6 +21,7 @@ import {
   Pressable,
   ScrollView,
   Share,
+  Switch,
   Text,
   TextInput,
   View,
@@ -35,8 +37,8 @@ import {
 import { abrirBancoUmaVez } from '../database/banco';
 import { configurarToken, obterUrlApi, requisicaoApi } from '../services/api';
 import { ProvedorTema, useTema, type ModoTema } from '../styles/TemaContext';
-import type { Paleta } from '../styles/tema';
-import { dataApiParaTela, dataHoraParaTela, dataTelaParaApi, diasAteVencimento, statusPorDias, textoPrazo } from '../utils/datas';
+import { dataApiParaTela, dataHoraCompletaParaTela, dataHoraParaTela, duracaoEntreDatas, dataTelaParaApi, diasAteVencimento, statusPorDias, textoPrazo } from '../utils/datas';
+import { LIMITES, mascararTelefone } from '../utils/limites';
 import { MENSAGEM_SENHA_FRACA, avaliarSenha } from '../utils/senha';
 import type { Contrato, Equipamento, Evento, MembroEquipe, Responsavel, SessaoApi, Tela } from '../types';
 
@@ -123,11 +125,6 @@ function paraLinhaApi(eq: Equipamento) {
 function tomDoVencimento(dias: number | null): TomPilula {
   const status = statusPorDias(dias);
   return status === 'Vencido' ? 'vermelha' : status === 'Atenção' ? 'laranja' : 'verde';
-}
-
-function corDoPrazo(dias: number | null, cores: Paleta) {
-  const status = statusPorDias(dias);
-  return status === 'Vencido' ? cores.vermelhoTexto : status === 'Atenção' ? cores.laranjaTexto : cores.verdeTexto;
 }
 
 function rotuloStatus(status: Equipamento['status']) {
@@ -267,8 +264,6 @@ function TelaInicial() {
   const [tipoEquipamento, setTipoEquipamento] = useState('Desktop');
   const [tipo, setTipo] = useState<'Proprio' | 'Locado'>('Proprio');
   const [statusEquipamento, setStatusEquipamento] = useState<Equipamento['status']>('em_uso');
-  const [vencimento, setVencimento] = useState('');
-  const [empresaLocadora, setEmpresaLocadora] = useState('');
   const [contratoVinculadoId, setContratoVinculadoId] = useState('');
   const [monitores, setMonitores] = useState<string[]>(['']);
   const [editandoId, setEditandoId] = useState<string | null>(null);
@@ -282,9 +277,6 @@ function TelaInicial() {
   const [nomePerfil, setNomePerfil] = useState('');
   const [emailPerfil, setEmailPerfil] = useState('');
   const [fotoPerfil, setFotoPerfil] = useState('');
-  const [senhaAtual, setSenhaAtual] = useState('');
-  const [novaSenha, setNovaSenha] = useState('');
-  const [confirmarNovaSenha, setConfirmarNovaSenha] = useState('');
   const [emailRecuperacao, setEmailRecuperacao] = useState('');
   const [codigoRecuperacao, setCodigoRecuperacao] = useState('');
   const [novaSenhaRecuperacao, setNovaSenhaRecuperacao] = useState('');
@@ -292,10 +284,11 @@ function TelaInicial() {
   const [codigoEnviado, setCodigoEnviado] = useState(false);
   const [codigoVerificado, setCodigoVerificado] = useState(false);
   const [trocaSenhaLogado, setTrocaSenhaLogado] = useState(false);
+  const [alertasVencimento, setAlertasVencimento] = useState(() => Preferencias.getItemSync('alerta_vencimento') !== 'nao');
+  const [alertasSemResponsavel, setAlertasSemResponsavel] = useState(() => Preferencias.getItemSync('alerta_sem_responsavel') !== 'nao');
   const [segundosReenvio, setSegundosReenvio] = useState(0);
   const [enviandoCodigo, setEnviandoCodigo] = useState(false);
   const [redefinindoSenha, setRedefinindoSenha] = useState(false);
-  const [alterandoSenha, setAlterandoSenha] = useState(false);
 
   // Contratos
   const [contratos, setContratos] = useState<Contrato[]>([]);
@@ -329,7 +322,7 @@ function TelaInicial() {
   const [tipoInstituicaoAtual, setTipoInstituicaoAtual] = useState<'individual' | 'profissional'>('individual');
   const [papelUsuario, setPapelUsuario] = useState<'admin' | 'membro'>('admin');
   const [membrosEquipe, setMembrosEquipe] = useState<MembroEquipe[]>([]);
-  const [awaitCodigoConviteAtual, setAwaitCodigoConviteAtual] = useState('');
+  const [codigoConviteAtual, setCodigoConviteAtual] = useState('');
   const isAdmin = papelUsuario === 'admin';
   const qrRef = useRef<any>(null);
   const vincularContratoNovo = useRef(false);
@@ -521,7 +514,7 @@ function TelaInicial() {
       setNomePerfil(sessao.usuario.nome);
       setEmailPerfil(sessao.usuario.email);
       setMembrosEquipe(membros);
-      setAwaitCodigoConviteAtual(sessao.instituicao.codigo_convite || '');
+      setCodigoConviteAtual(sessao.instituicao.codigo_convite || '');
       return;
     }
     if (!banco) return;
@@ -551,7 +544,7 @@ function TelaInicial() {
     setNomeInstituicaoAtual(inst?.nome || 'Minha instituição');
     setTipoInstituicaoAtual(inst?.tipo || 'individual');
     setMembrosEquipe(membros);
-    setAwaitCodigoConviteAtual(inst?.codigo_convite || '');
+    setCodigoConviteAtual(inst?.codigo_convite || '');
   }
 
   async function obterCodigoConvite(id: string) {
@@ -623,7 +616,7 @@ function TelaInicial() {
         const hashOffline = await calcularHash(saltOffline, senhaUsuario);
         await banco?.runAsync('INSERT INTO autenticacao_offline (email, salt, senha_hash, sessao, atualizado_em) VALUES (?, ?, ?, ?, ?) ON CONFLICT(email) DO UPDATE SET salt=excluded.salt, senha_hash=excluded.senha_hash, sessao=excluded.sessao, atualizado_em=excluded.atualizado_em;', sessao.usuario.email, saltOffline, hashOffline, JSON.stringify(sessao), new Date().toISOString());
         setUsuarioLogado(sessao.usuario.nome); setEmailLogado(sessao.usuario.email); setNomePerfil(sessao.usuario.nome); setEmailPerfil(sessao.usuario.email);
-        setPapelUsuario(sessao.usuario.papel); setInstituicaoId(sessao.instituicao.id); setNomeInstituicaoAtual(sessao.instituicao.nome); setTipoInstituicaoAtual(sessao.instituicao.tipo); setAwaitCodigoConviteAtual(sessao.instituicao.codigo_convite || '');
+        setPapelUsuario(sessao.usuario.papel); setInstituicaoId(sessao.instituicao.id); setNomeInstituicaoAtual(sessao.instituicao.nome); setTipoInstituicaoAtual(sessao.instituicao.tipo); setCodigoConviteAtual(sessao.instituicao.codigo_convite || '');
         await carregarDadosInstituicao(sessao.instituicao.id);
         setNomeUsuario(''); setEmailUsuario(''); setSenhaUsuario(''); setNomeInstituicaoCadastro(''); setCodigoConviteCadastro(''); navegarPara('inicio');
         Alert.alert('Cadastro concluído', sessao.instituicao.codigo_convite ? `Instituição ${sessao.instituicao.nome} criada. Código de convite: ${sessao.instituicao.codigo_convite}` : `Conta criada para ${sessao.instituicao.nome}.`);
@@ -709,7 +702,7 @@ function TelaInicial() {
         const hashOffline = await calcularHash(saltOffline, senhaUsuario);
         await banco?.runAsync('INSERT INTO autenticacao_offline (email, salt, senha_hash, sessao, atualizado_em) VALUES (?, ?, ?, ?, ?) ON CONFLICT(email) DO UPDATE SET salt=excluded.salt, senha_hash=excluded.senha_hash, sessao=excluded.sessao, atualizado_em=excluded.atualizado_em;', sessao.usuario.email, saltOffline, hashOffline, JSON.stringify(sessao), new Date().toISOString());
         setUsuarioLogado(sessao.usuario.nome); setEmailLogado(sessao.usuario.email); setNomePerfil(sessao.usuario.nome); setEmailPerfil(sessao.usuario.email);
-        setPapelUsuario(sessao.usuario.papel); setInstituicaoId(sessao.instituicao.id); setNomeInstituicaoAtual(sessao.instituicao.nome); setTipoInstituicaoAtual(sessao.instituicao.tipo); setAwaitCodigoConviteAtual(sessao.instituicao.codigo_convite || '');
+        setPapelUsuario(sessao.usuario.papel); setInstituicaoId(sessao.instituicao.id); setNomeInstituicaoAtual(sessao.instituicao.nome); setTipoInstituicaoAtual(sessao.instituicao.tipo); setCodigoConviteAtual(sessao.instituicao.codigo_convite || '');
         await carregarDadosInstituicao(sessao.instituicao.id);
         setEmailUsuario(''); setSenhaUsuario(''); navegarPara('inicio');
       } catch (erro) {
@@ -719,7 +712,7 @@ function TelaInicial() {
           const sessao = JSON.parse(local.sessao) as SessaoApi;
           configurarToken(sessao.token);
           setUsuarioLogado(sessao.usuario.nome); setEmailLogado(sessao.usuario.email); setNomePerfil(sessao.usuario.nome); setEmailPerfil(sessao.usuario.email);
-          setPapelUsuario(sessao.usuario.papel); setInstituicaoId(sessao.instituicao.id); setNomeInstituicaoAtual(sessao.instituicao.nome); setTipoInstituicaoAtual(sessao.instituicao.tipo); setAwaitCodigoConviteAtual(sessao.instituicao.codigo_convite || '');
+          setPapelUsuario(sessao.usuario.papel); setInstituicaoId(sessao.instituicao.id); setNomeInstituicaoAtual(sessao.instituicao.nome); setTipoInstituicaoAtual(sessao.instituicao.tipo); setCodigoConviteAtual(sessao.instituicao.codigo_convite || '');
           await carregarDadosInstituicao(sessao.instituicao.id);
           setEmailUsuario(''); setSenhaUsuario(''); navegarPara('inicio');
           Alert.alert('Modo offline', 'Sessão local validada. Alterações serão sincronizadas quando a conexão voltar.');
@@ -804,8 +797,16 @@ function TelaInicial() {
     if ((!banco) || !emailLogado) return;
     const nome = nomePerfil.trim();
     const email = emailPerfil.trim().toLowerCase();
-    if (!nome || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      Alert.alert('Confira seus dados', 'Informe um nome e um e-mail válido.');
+    if (nome.length < 3 || nome.length > LIMITES.nome) {
+      Alert.alert('Nome inválido', `Informe um nome com 3 a ${LIMITES.nome} caracteres.`);
+      return;
+    }
+    if (!EMAIL_VALIDO.test(email) || email.length > LIMITES.email) {
+      Alert.alert('E-mail inválido', 'Informe um e-mail válido, por exemplo nome@empresa.com.');
+      return;
+    }
+    if (nome === (usuarioLogado ?? '') && email === emailLogado.toLowerCase()) {
+      Alert.alert('Nada para salvar', 'Os dados do perfil não foram alterados.');
       return;
     }
     try {
@@ -874,74 +875,6 @@ function TelaInicial() {
   async function removerFotoPerfil() {
     setFotoPerfil('');
     if (banco && emailLogado) await banco.runAsync('DELETE FROM cache_offline WHERE chave = ?;', `fotoPerfil:${emailLogado.toLowerCase()}`);
-  }
-
-  async function alterarSenhaUsuario() {
-    if (!banco || !emailLogado || alterandoSenha) return;
-    if (!senhaAtual) {
-      Alert.alert('Senha atual', 'Informe sua senha atual para continuar.');
-      return;
-    }
-    if (!avaliarSenha(novaSenha).valida) {
-      Alert.alert('Nova senha fraca', MENSAGEM_SENHA_FRACA);
-      return;
-    }
-    if (novaSenha !== confirmarNovaSenha) {
-      Alert.alert('Senhas diferentes', 'A confirmação precisa ser igual à nova senha.');
-      return;
-    }
-    if (novaSenha === senhaAtual) {
-      Alert.alert('Escolha outra senha', 'A nova senha deve ser diferente da senha atual.');
-      return;
-    }
-    setAlterandoSenha(true);
-    try {
-      let novoToken: string | null = null;
-      // Em modo central, o servidor é a fonte principal da senha. Em modo local,
-      // a autenticação original fica na tabela usuarios (não necessariamente em autenticacao_offline).
-      if (API_CENTRAL_ATIVA) {
-        const resposta = await requisicaoApi<{ token?: string }>('/api/auth/change-password', { method: 'POST', body: JSON.stringify({ senhaAtual, novaSenha }) });
-        // O servidor encerra as demais sessões e devolve um token novo para esta.
-        if (resposta?.token) { novoToken = resposta.token; configurarToken(novoToken); }
-      } else {
-        const usuarioLocal = await banco.getFirstAsync<{ salt: string; senha_hash: string }>(
-          'SELECT salt, senha_hash FROM usuarios WHERE email = ? COLLATE NOCASE;', emailLogado,
-        );
-        const cacheOffline = await banco.getFirstAsync<{ salt: string; senha_hash: string }>(
-          'SELECT salt, senha_hash FROM autenticacao_offline WHERE email = ? COLLATE NOCASE;', emailLogado,
-        );
-        const credencial = usuarioLocal || cacheOffline;
-        if (!credencial || (await calcularHash(credencial.salt, senhaAtual)) !== credencial.senha_hash) {
-          Alert.alert('Senha atual incorreta', 'A senha atual não confere com a conta deste dispositivo. Confira e tente novamente.');
-          return;
-        }
-      }
-
-      const saltNovo = await gerarSalt();
-      const hashNovo = await calcularHash(saltNovo, novaSenha);
-      const agora = new Date().toISOString();
-      const cacheAuth = await banco.getFirstAsync<{ sessao: string }>(
-        'SELECT sessao FROM autenticacao_offline WHERE email = ? COLLATE NOCASE;', emailLogado,
-      );
-      if (cacheAuth) {
-        let sessaoCache: any = {};
-        try { sessaoCache = JSON.parse(cacheAuth.sessao); } catch { sessaoCache = {}; }
-        if (novoToken) sessaoCache.token = novoToken;
-        await banco.runAsync(
-          'UPDATE autenticacao_offline SET salt = ?, senha_hash = ?, sessao = ?, atualizado_em = ? WHERE email = ? COLLATE NOCASE;',
-          saltNovo, hashNovo, JSON.stringify(sessaoCache), agora, emailLogado,
-        );
-      }
-      if (!API_CENTRAL_ATIVA) {
-        await banco.runAsync('UPDATE usuarios SET salt = ?, senha_hash = ? WHERE email = ? COLLATE NOCASE;', saltNovo, hashNovo, emailLogado);
-      }
-      setSenhaAtual(''); setNovaSenha(''); setConfirmarNovaSenha('');
-      Alert.alert('Senha alterada', API_CENTRAL_ATIVA ? 'Sua senha foi alterada no servidor. Os outros dispositivos precisarão entrar novamente com a nova senha.' : 'Sua senha foi alterada neste dispositivo.');
-    } catch (erro) {
-      Alert.alert('Não foi possível alterar a senha', erro instanceof Error ? erro.message : 'Tente novamente.');
-    } finally {
-      setAlterandoSenha(false);
-    }
   }
 
   async function solicitarRecuperacaoSenha() {
@@ -1151,7 +1084,7 @@ function TelaInicial() {
       }
       if (API_CENTRAL_ATIVA) await guardarCache(`contratos:${instituicaoId}`, contratoEditandoId ? contratos.map((c) => c.id === id ? { id, ...dados } : c) : [{ id, ...dados }, ...contratos]);
       if (vincularContratoNovo.current && !contratoEditandoId) {
-        setContratoVinculadoId(idFinal); setEmpresaLocadora(fornecedor); setVencimento(dataApiParaTela(vencimentoContrato));
+        setContratoVinculadoId(idFinal);
       }
       vincularContratoNovo.current = false;
       limparFormularioContrato();
@@ -1180,9 +1113,9 @@ function TelaInicial() {
   }
 
   async function compartilharConvite() {
-    if (!awaitCodigoConviteAtual) { Alert.alert('Convite indisponível', 'Não há código de convite configurado para esta instituição.'); return; }
-    try { await Share.share({ title: `Convite para ${nomeInstituicaoAtual}`, message: `Você foi convidado(a) para a equipe ${nomeInstituicaoAtual} no TechTag. Crie sua conta profissional e informe este código: ${awaitCodigoConviteAtual}. O inventário ficará sincronizado pelo servidor para os membros autorizados.` }); }
-    catch { Alert.alert('Código de convite', awaitCodigoConviteAtual); }
+    if (!codigoConviteAtual) { Alert.alert('Convite indisponível', 'Não há código de convite configurado para esta instituição.'); return; }
+    try { await Share.share({ title: `Convite para ${nomeInstituicaoAtual}`, message: `Você foi convidado(a) para a equipe ${nomeInstituicaoAtual} no TechTag. Crie sua conta profissional e informe este código: ${codigoConviteAtual}. O inventário ficará sincronizado pelo servidor para os membros autorizados.` }); }
+    catch { Alert.alert('Código de convite', codigoConviteAtual); }
   }
 
   function removerMembro(membro: MembroEquipe) {
@@ -1374,22 +1307,6 @@ function TelaInicial() {
     });
   }
 
-  function dataValida(data: string) {
-    const correspondencia = data.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
-
-    if (!correspondencia) return false;
-
-    const dia = Number(correspondencia[1]);
-    const mes = Number(correspondencia[2]);
-    const ano = Number(correspondencia[3]);
-    const dataConvertida = new Date(ano, mes - 1, dia);
-
-    return (
-      dataConvertida.getFullYear() === ano &&
-      dataConvertida.getMonth() === mes - 1 &&
-      dataConvertida.getDate() === dia
-    );
-  }
 
   function excluirEquipamento(item: Equipamento) {
     if (!isAdmin) { Alert.alert('Permissão necessária', 'Somente o administrador pode excluir registros.'); return; }
@@ -1451,8 +1368,6 @@ function TelaInicial() {
     setTipoEquipamento('Desktop');
     setTipo('Proprio');
     setStatusEquipamento('em_uso');
-    setVencimento('');
-    setEmpresaLocadora('');
     setContratoVinculadoId('');
     setMonitores(['']);
     setResponsavelEscolhido(SEM_RESPONSAVEL);
@@ -1479,8 +1394,6 @@ function TelaInicial() {
     setTipoEquipamento(item.tipoEquipamento || 'Desktop');
     setTipo(item.tipo);
     setStatusEquipamento(item.status || 'em_uso');
-    setVencimento(item.vencimento);
-    setEmpresaLocadora(item.empresaLocadora || '');
     const contratoLegado = item.tipo === 'Locado' && !item.contratoId
       ? contratos.find((c) => c.fornecedor.trim().toLowerCase() === item.empresaLocadora.trim().toLowerCase())
       : undefined;
@@ -1598,8 +1511,6 @@ function TelaInicial() {
     const contrato = contratos.find((c) => `${c.fornecedor} • ${c.numero}` === opcao);
     if (!contrato) return;
     setContratoVinculadoId(contrato.id);
-    setEmpresaLocadora(contrato.fornecedor);
-    setVencimento(dataApiParaTela(contrato.data_vencimento));
   }
 
   async function cadastrarEquipamento() {
@@ -1905,7 +1816,12 @@ function TelaInicial() {
     .filter((x) => x.dias !== null && x.dias <= 90)
     .sort((a, b) => (a.dias as number) - (b.dias as number));
   const semResponsavel = equipamentos.filter((item) => !item.responsavel.trim());
-  const totalAlertas = equipamentosComPrazo.length + contratosComPrazo.length + (semResponsavel.length ? 1 : 0);
+  const totalAlertas = (alertasVencimento ? equipamentosComPrazo.length + contratosComPrazo.length : 0) + (alertasSemResponsavel && semResponsavel.length ? 1 : 0);
+
+  function definirAlerta(chave: 'alerta_vencimento' | 'alerta_sem_responsavel', ativo: boolean) {
+    Preferencias.setItemSync(chave, ativo ? 'sim' : 'nao');
+    if (chave === 'alerta_vencimento') setAlertasVencimento(ativo); else setAlertasSemResponsavel(ativo);
+  }
 
   // ---------- molduras comuns ----------
 
@@ -1915,7 +1831,7 @@ function TelaInicial() {
         : ['lista', 'cadastro', 'detalhes', 'historico', 'ocorrencia', 'responsaveis', 'responsavelDetalhe', 'editarResponsavel'].includes(tela) ? 'lista'
           : ['contratos', 'contratoDetalhe', 'contratoForm'].includes(tela) ? 'contratos'
             : 'perfil';
-    const semBarra = ['ocorrencia', 'contratoForm', 'editarResponsavel', 'editarPerfil', 'alterarSenha', 'recuperarSenha'].includes(tela) || !usuarioLogado;
+    const semBarra = ['ocorrencia', 'contratoForm', 'editarResponsavel', 'editarPerfil', 'recuperarSenha'].includes(tela) || !usuarioLogado;
     return (
       <View style={e.raiz}>
         <StatusBar style="light" />
@@ -1953,7 +1869,7 @@ function TelaInicial() {
     {
       titulo: 'CONTA',
       itens: [
-        { icone: 'engrenagem', texto: 'Meu perfil', acao: () => irPara('perfil'), ativo: ['perfil', 'editarPerfil', 'alterarSenha', 'notificacoes', 'sobre'].includes(tela) },
+        { icone: 'engrenagem', texto: 'Meu perfil', acao: () => irPara('perfil'), ativo: ['perfil', 'editarPerfil', 'notificacoes', 'sobre'].includes(tela) },
       ],
     },
   ];
@@ -2139,13 +2055,13 @@ function TelaInicial() {
                 </View>
               )}
               {equipe && modoEquipeCadastro === 'criar' && (
-                <CampoTexto rotulo="Nome da instituição" obrigatorio value={nomeInstituicaoCadastro} onChangeText={setNomeInstituicaoCadastro} placeholder="Empresa, escola ou órgão" />
+                <CampoTexto rotulo="Nome da instituição" maxLength={LIMITES.instituicao} obrigatorio value={nomeInstituicaoCadastro} onChangeText={setNomeInstituicaoCadastro} placeholder="Empresa, escola ou órgão" />
               )}
               {equipe && modoEquipeCadastro === 'convite' && (
                 <CampoTexto rotulo="Código de convite" obrigatorio value={codigoConviteCadastro} onChangeText={(v) => setCodigoConviteCadastro(v.toUpperCase())} placeholder="Ex.: A1B2C3" autoCapitalize="characters" maxLength={6} />
               )}
-              <CampoTexto rotulo="Nome" obrigatorio value={nomeUsuario} onChangeText={setNomeUsuario} autoCapitalize="words" placeholder="Seu nome completo" />
-              <CampoTexto rotulo="E-mail" obrigatorio value={emailUsuario} onChangeText={setEmailUsuario} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} placeholder="seu@email.com" />
+              <CampoTexto rotulo="Nome" maxLength={LIMITES.nome} obrigatorio value={nomeUsuario} onChangeText={setNomeUsuario} autoCapitalize="words" placeholder="Seu nome completo" />
+              <CampoTexto rotulo="E-mail" maxLength={LIMITES.email} obrigatorio value={emailUsuario} onChangeText={setEmailUsuario} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} placeholder="seu@email.com" />
               <CampoSenha rotulo="Senha" obrigatorio novo valor={senhaUsuario} aoMudar={setSenhaUsuario} placeholder="Crie uma senha" aoEnviar={() => void cadastrarUsuario()} />
               <RequisitosSenha senha={senhaUsuario} />
               <Botao texto="Criar conta" aoPressionar={() => void cadastrarUsuario()} />
@@ -2198,7 +2114,7 @@ function TelaInicial() {
                   ? 'Por segurança, enviaremos um código de 6 dígitos para o e-mail da sua conta. A senha só pode ser alterada depois de confirmar esse código.'
                   : 'Informe o e-mail cadastrado. Enviaremos um código de 6 dígitos, válido por 15 minutos.'}
               </Text>
-              <CampoTexto rotulo="E-mail de recuperação" value={emailRecuperacao} onChangeText={setEmailRecuperacao} placeholder="seu@email.com" keyboardType="email-address" autoCapitalize="none" autoCorrect={false} autoComplete="email" textContentType="emailAddress" editable={!trocaSenhaLogado} />
+              <CampoTexto rotulo="E-mail de recuperação" maxLength={LIMITES.email} value={emailRecuperacao} onChangeText={setEmailRecuperacao} placeholder="seu@email.com" keyboardType="email-address" autoCapitalize="none" autoCorrect={false} autoComplete="email" textContentType="emailAddress" editable={!trocaSenhaLogado} />
               <Botao texto={enviandoCodigo ? 'Enviando…' : trocaSenhaLogado ? 'Enviar código de confirmação' : 'Enviar código'} aoPressionar={() => void solicitarRecuperacaoSenha()} desabilitado={enviandoCodigo} />
             </>
           )}
@@ -2464,7 +2380,6 @@ function TelaInicial() {
   // ---------- cadastro / edição ----------
 
   if (tela === 'cadastro') {
-    const opcoesContrato = ['Nenhum', ...contratos.map((c) => `${c.fornecedor} • ${c.numero}`)];
     const contratoEscolhido = contratos.find((c) => c.id === contratoVinculadoId);
     const opcoesModelo = marca ? [...(MODELOS_POR_MARCA[marca] ?? []), 'Outro'] : [];
     const comMonitor = TIPOS_COM_MONITOR.includes(tipoEquipamento);
@@ -2479,21 +2394,21 @@ function TelaInicial() {
         direita={editandoId && isAdmin && equipamentoAtual ? <BotaoIcone nome="lixeira" rotulo="Excluir equipamento" aoPressionar={() => excluirEquipamento(equipamentoAtual)} /> : undefined}
       />,
       <>
-        <CampoTexto rotulo="Hostname" obrigatorio value={hostname} onChangeText={setHostname} placeholder="Ex: PC-FIN-023" autoCapitalize="characters" autoCorrect={false} />
-        <CampoTexto rotulo="Patrimônio" obrigatorio={tipo === 'Proprio'} value={patrimonio} onChangeText={setPatrimonio} placeholder="Ex: PAT-00125" autoCapitalize="characters" autoCorrect={false} />
+        <CampoTexto rotulo="Hostname" maxLength={LIMITES.hostname} obrigatorio value={hostname} onChangeText={setHostname} placeholder="Ex: PC-FIN-023" autoCapitalize="characters" autoCorrect={false} />
+        <CampoTexto rotulo="Patrimônio" maxLength={LIMITES.patrimonio} obrigatorio={tipo === 'Proprio'} value={patrimonio} onChangeText={setPatrimonio} placeholder="Ex: PAT-00125" autoCapitalize="characters" autoCorrect={false} />
         <Text style={e.ajuda}>{tipo === 'Proprio' ? 'Obrigatório para equipamentos próprios.' : 'Opcional para equipamentos locados.'}</Text>
 
         <Seletor rotulo="Marca" obrigatorio valor={marca} opcoes={MARCAS} placeholder="Selecione a marca" aoEscolher={escolherMarca} />
-        {marca === 'Outra' && <CampoTexto rotulo="Qual marca?" obrigatorio value={marcaOutra} onChangeText={setMarcaOutra} placeholder="Informe a marca" />}
+        {marca === 'Outra' && <CampoTexto rotulo="Qual marca?" maxLength={LIMITES.marca} obrigatorio value={marcaOutra} onChangeText={setMarcaOutra} placeholder="Informe a marca" />}
         {marca !== 'Outra' && (
           <Seletor
             rotulo="Modelo" obrigatorio valor={modelo} opcoes={opcoesModelo} placeholder={marca ? 'Selecione o modelo' : 'Selecione a marca primeiro'}
             desabilitado={!marca} aoEscolher={(v) => { animar(); setModelo(v); if (v !== 'Outro') setModeloOutro(''); }}
           />
         )}
-        {(modelo === 'Outro' || marca === 'Outra') && <CampoTexto rotulo="Informe o modelo" obrigatorio value={modeloOutro} onChangeText={setModeloOutro} placeholder="Ex: OptiPlex 7010" />}
+        {(modelo === 'Outro' || marca === 'Outra') && <CampoTexto rotulo="Informe o modelo" maxLength={LIMITES.modelo} obrigatorio value={modeloOutro} onChangeText={setModeloOutro} placeholder="Ex: OptiPlex 7010" />}
 
-        <CampoTexto rotulo="Número de série" obrigatorio value={numeroSerieDesktop} onChangeText={setNumeroSerieDesktop} placeholder="Ex: SN123456789" autoCapitalize="characters" autoCorrect={false} />
+        <CampoTexto rotulo="Número de série" maxLength={LIMITES.serie} obrigatorio value={numeroSerieDesktop} onChangeText={setNumeroSerieDesktop} placeholder="Ex: SN123456789" autoCapitalize="characters" autoCorrect={false} />
         <Seletor rotulo="Tipo" obrigatorio valor={tipoEquipamento} opcoes={tipoLista} placeholder="Selecione o tipo" aoEscolher={escolherTipoEquipamento} />
 
         {comMonitor && (
@@ -2501,7 +2416,7 @@ function TelaInicial() {
             <Rotulo texto="Número de série do monitor (opcional)" />
             {monitores.map((numeroSerie, indice) => (
               <View key={indice} style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8 }}>
-                <TextInput placeholderTextColor={cores.placeholder} style={[e.campo, { flex: 1 }]} placeholder={`Série do monitor ${indice + 1}`} autoCapitalize="characters" value={numeroSerie} onChangeText={(valor) => atualizarMonitor(indice, valor)} />
+                <TextInput placeholderTextColor={cores.placeholder} style={[e.campo, { flex: 1 }]} maxLength={LIMITES.serie} placeholder={`Série do monitor ${indice + 1}`} autoCapitalize="characters" value={numeroSerie} onChangeText={(valor) => atualizarMonitor(indice, valor)} />
                 {monitores.length > 1 && (
                   <Pressable accessibilityRole="button" accessibilityLabel={`Remover monitor ${indice + 1}`} onPress={() => { animar(); removerMonitor(indice); }} style={{ padding: 10 }}>
                     <Icone nome="fechar" cor={cores.vermelhoTexto} tamanho={20} />
@@ -2556,7 +2471,7 @@ function TelaInicial() {
           ajuda={semResponsavelPorStatus ? 'Equipamentos disponíveis em estoque ou baixados ficam sem responsável.' : undefined}
         />
         {!semResponsavelPorStatus && responsavelEscolhido === NOVO_RESPONSAVEL && (
-          <CampoTexto rotulo="Nome do novo responsável" obrigatorio value={responsavelNovo} onChangeText={setResponsavelNovo} autoCapitalize="words" placeholder="Ex: Maria Oliveira" />
+          <CampoTexto rotulo="Nome do novo responsável" maxLength={LIMITES.nome} obrigatorio value={responsavelNovo} onChangeText={setResponsavelNovo} autoCapitalize="words" placeholder="Ex: Maria Oliveira" />
         )}
 
         <Botao texto="Salvar" aoPressionar={() => void cadastrarEquipamento()} />
@@ -2647,9 +2562,9 @@ function TelaInicial() {
       <>
         {contratos.length > 0 && (
           <View style={e.resumoContratos}>
-            <View style={e.resumoContratoBox}><Text style={[e.resumoContratoNumero, { color: cores.verdeTexto }]}>{vigentes.length - vencendo.length}</Text><Text style={e.resumoContratoRotulo}>Em dia</Text></View>
-            <View style={e.resumoContratoBox}><Text style={[e.resumoContratoNumero, { color: cores.laranjaTexto }]}>{vencendo.length}</Text><Text style={e.resumoContratoRotulo}>A vencer (90 dias)</Text></View>
-            <View style={[e.resumoContratoBox, { marginRight: 0 }]}><Text style={[e.resumoContratoNumero, { color: cores.vermelhoTexto }]}>{vencidos.length}</Text><Text style={e.resumoContratoRotulo}>Vencidos</Text></View>
+            <View style={e.resumoContratoBox}><Text style={[e.resumoContratoNumero, { color: cores.verdeTexto }]}>{vigentes.length - vencendo.length}</Text><Text style={e.resumoContratoRotulo} numberOfLines={1}>Em dia</Text></View>
+            <View style={e.resumoContratoBox}><Text style={[e.resumoContratoNumero, { color: cores.laranjaTexto }]}>{vencendo.length}</Text><Text style={e.resumoContratoRotulo} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>A vencer</Text></View>
+            <View style={[e.resumoContratoBox, { marginRight: 0 }]}><Text style={[e.resumoContratoNumero, { color: cores.vermelhoTexto }]}>{vencidos.length}</Text><Text style={e.resumoContratoRotulo} numberOfLines={1}>Vencidos</Text></View>
           </View>
         )}
         <View style={e.chips}>
@@ -2767,17 +2682,18 @@ function TelaInicial() {
     return moldura(
       <Cabecalho titulo={contratoEditandoId ? 'Editar contrato' : 'Novo contrato'} aoVoltar={() => { vincularContratoNovo.current = false; limparFormularioContrato(); voltarTela(); }} />,
       <>
-        <CampoTexto rotulo="Fornecedor" obrigatorio value={contratoFornecedor} onChangeText={setContratoFornecedor} placeholder="Nome da empresa fornecedora" />
-        <CampoTexto rotulo="Número do contrato" obrigatorio value={contratoNumero} onChangeText={setContratoNumero} placeholder="Ex: CT-2026-001" autoCapitalize="characters" />
+        <CampoTexto rotulo="Fornecedor" maxLength={LIMITES.fornecedor} obrigatorio value={contratoFornecedor} onChangeText={setContratoFornecedor} placeholder="Nome da empresa fornecedora" />
+        <CampoTexto rotulo="Número do contrato" maxLength={LIMITES.contratoNumero} obrigatorio value={contratoNumero} onChangeText={setContratoNumero} placeholder="Ex: CT-2026-001" autoCapitalize="characters" />
         <View style={e.secaoCartao}>
           <Text style={e.secaoCartaoTitulo}>VIGÊNCIA</Text>
           <CampoData rotulo="Data de início" obrigatorio valor={contratoInicio} aoMudar={setContratoInicio} atalhos={[{ rotulo: 'Hoje', valor: dataParaTexto(new Date()) }]} />
           <CampoData
-            rotulo="Data de vencimento" obrigatorio valor={contratoVencimento} aoMudar={setContratoVencimento}
+            rotulo="Data de vencimento" obrigatorio valor={contratoVencimento} aoMudar={setContratoVencimento} minimo={contratoInicio}
             atalhos={[6, 12, 24, 36].map((m) => ({ rotulo: m < 12 ? `+${m} meses` : `+${m / 12} ${m === 12 ? 'ano' : 'anos'}`, valor: somarMeses(contratoInicio.length === 10 ? contratoInicio : dataParaTexto(new Date()), m) }))}
           />
+          {!!duracaoEntreDatas(contratoInicio, contratoVencimento) && <Text style={[e.ajuda, { fontWeight: '700', color: cores.titulo }]}>Vigência: {duracaoEntreDatas(contratoInicio, contratoVencimento)}</Text>}
         </View>
-        <CampoTexto rotulo="Observações" style={e.campoMultilinha} value={contratoObservacoes} onChangeText={setContratoObservacoes} placeholder="Serviços, equipamentos cobertos, condições..." multiline textAlignVertical="top" />
+        <CampoTexto rotulo="Observações" maxLength={LIMITES.observacoes} style={e.campoMultilinha} value={contratoObservacoes} onChangeText={setContratoObservacoes} placeholder="Serviços, equipamentos cobertos, condições..." multiline textAlignVertical="top" />
         <Botao texto={contratoEditandoId ? 'Salvar alterações' : 'Salvar contrato'} aoPressionar={() => void salvarContrato()} />
         {!!contratoEditandoId && isAdmin && (
           <Botao texto="Excluir contrato" tipo="perigo" aoPressionar={() => { const alvo = contratos.find((c) => c.id === contratoEditandoId); if (alvo) excluirContrato(alvo); }} />
@@ -2880,11 +2796,11 @@ function TelaInicial() {
       <Cabecalho titulo="Editar responsável" aoVoltar={() => voltarTela()} />,
       <>
         {contextoEquipamento && <Text style={e.ajuda}>Informe outro nome para transferir o equipamento a outra pessoa. A troca fica registrada no histórico.</Text>}
-        <CampoTexto rotulo="Nome" obrigatorio value={respNome} onChangeText={setRespNome} editable={contextoEquipamento} autoCapitalize="words" placeholder="Nome do responsável" />
-        <CampoTexto rotulo="E-mail" value={respEmail} onChangeText={setRespEmail} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} placeholder="nome@empresa.com" />
-        <CampoTexto rotulo="Telefone" value={respTelefone} onChangeText={setRespTelefone} keyboardType="phone-pad" placeholder="(11) 98765-4321" />
-        <CampoTexto rotulo="Setor" value={respSetor} onChangeText={setRespSetor} placeholder="Ex: Financeiro" />
-        <CampoTexto rotulo="Unidade" value={respUnidade} onChangeText={setRespUnidade} placeholder="Ex: Matriz" />
+        <CampoTexto rotulo="Nome" maxLength={LIMITES.nome} obrigatorio value={respNome} onChangeText={setRespNome} editable={contextoEquipamento} autoCapitalize="words" placeholder="Nome do responsável" />
+        <CampoTexto rotulo="E-mail" maxLength={LIMITES.email} value={respEmail} onChangeText={setRespEmail} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} placeholder="nome@empresa.com" />
+        <CampoTexto rotulo="Telefone" maxLength={LIMITES.telefone} value={respTelefone} onChangeText={(v) => setRespTelefone(mascararTelefone(v))} keyboardType="phone-pad" placeholder="(11) 98765-4321" />
+        <CampoTexto rotulo="Setor" maxLength={LIMITES.setor} value={respSetor} onChangeText={setRespSetor} placeholder="Ex: Financeiro" />
+        <CampoTexto rotulo="Unidade" maxLength={LIMITES.unidade} value={respUnidade} onChangeText={setRespUnidade} placeholder="Ex: Matriz" />
         <Botao texto="Salvar" aoPressionar={() => void salvarResponsavel()} />
       </>,
     );
@@ -2916,7 +2832,7 @@ function TelaInicial() {
               <View style={e.textoTimeline}>
                 <Text style={e.eventoTitulo}>{ev.titulo}</Text>
                 {!!ev.descricao && <Text style={e.eventoDescricao}>{ev.descricao}</Text>}
-                <Text style={e.eventoMeta}>{dataHoraParaTela(ev.criado_em)} • {equipamentoAtual ? ev.autor : `${ev.hostname} • ${ev.autor}`}</Text>
+                <Text style={e.eventoMeta}>{dataHoraCompletaParaTela(ev.criado_em)} • {equipamentoAtual ? ev.autor : `${ev.hostname} • ${ev.autor}`}</Text>
               </View>
             </View>
           ))}
@@ -2936,8 +2852,8 @@ function TelaInicial() {
           <Radio texto="Manutenção" ativo={tipoOcorrencia === 'manutencao'} aoPressionar={() => setTipoOcorrencia('manutencao')} />
           <Radio texto="Ocorrência" ativo={tipoOcorrencia === 'ocorrencia'} aoPressionar={() => setTipoOcorrencia('ocorrencia')} />
         </View>
-        <CampoTexto rotulo="Título" obrigatorio value={tituloEvento} onChangeText={setTituloEvento} placeholder="Ex: Troca de HD" />
-        <CampoTexto rotulo="Descrição" style={e.campoMultilinha} value={descricaoEvento} onChangeText={setDescricaoEvento} placeholder="Descreva o serviço realizado" multiline textAlignVertical="top" />
+        <CampoTexto rotulo="Título" maxLength={LIMITES.titulo} obrigatorio value={tituloEvento} onChangeText={setTituloEvento} placeholder="Ex: Troca de HD" />
+        <CampoTexto rotulo="Descrição" maxLength={LIMITES.descricao} style={e.campoMultilinha} value={descricaoEvento} onChangeText={setDescricaoEvento} placeholder="Descreva o serviço realizado" multiline textAlignVertical="top" />
         <Botao texto="Salvar" aoPressionar={() => void salvarOcorrencia()} />
       </>,
     );
@@ -2997,8 +2913,8 @@ function TelaInicial() {
             {!!fotoPerfil && <Pressable onPress={() => void removerFotoPerfil()} accessibilityRole="button" style={{ padding: 8 }}><Text style={[e.link, { color: cores.vermelhoTexto }]}>Remover</Text></Pressable>}
           </View>
         </View>
-        <CampoTexto rotulo="Nome completo" obrigatorio value={nomePerfil} onChangeText={setNomePerfil} autoCapitalize="words" placeholder="Seu nome" />
-        <CampoTexto rotulo="E-mail" obrigatorio value={emailPerfil} onChangeText={setEmailPerfil} keyboardType="email-address" autoCapitalize="none" placeholder="seu@email.com" />
+        <CampoTexto rotulo="Nome completo" maxLength={LIMITES.nome} obrigatorio value={nomePerfil} onChangeText={setNomePerfil} autoCapitalize="words" placeholder="Seu nome" />
+        <CampoTexto rotulo="E-mail" maxLength={LIMITES.email} obrigatorio value={emailPerfil} onChangeText={setEmailPerfil} keyboardType="email-address" autoCapitalize="none" placeholder="seu@email.com" />
         <Botao texto="Salvar alterações" aoPressionar={() => void salvarPerfil()} />
       </>,
     );
@@ -3007,7 +2923,24 @@ function TelaInicial() {
   if (tela === 'notificacoes') {
     return moldura(
       <Cabecalho titulo="Notificações" aoVoltar={() => voltarTela()} />,
-      totalAlertas === 0 ? (
+      <>
+        <View style={[e.menuLista, { marginBottom: 14 }]}>
+          <View style={e.menuLinha}>
+            <View style={{ flex: 1 }}>
+              <Text style={e.menuTexto}>Vencimentos de contratos</Text>
+              <Text style={e.ajuda}>Avisa quando faltarem 90 dias ou menos.</Text>
+            </View>
+            <Switch value={alertasVencimento} onValueChange={(v) => definirAlerta('alerta_vencimento', v)} trackColor={{ true: cores.azulPreench, false: cores.linha }} accessibilityLabel="Alertas de vencimento de contratos" />
+          </View>
+          <View style={[e.menuLinha, e.menuLinhaBorda]}>
+            <View style={{ flex: 1 }}>
+              <Text style={e.menuTexto}>Equipamentos sem responsável</Text>
+              <Text style={e.ajuda}>Avisa quando houver equipamentos sem pessoa vinculada.</Text>
+            </View>
+            <Switch value={alertasSemResponsavel} onValueChange={(v) => definirAlerta('alerta_sem_responsavel', v)} trackColor={{ true: cores.azulPreench, false: cores.linha }} accessibilityLabel="Alertas de equipamentos sem responsável" />
+          </View>
+        </View>
+      {totalAlertas === 0 ? (
         <View style={[e.cartao, e.vazio]}>
           <Icone nome="check" cor={cores.verdeTexto} tamanho={30} />
           <Text style={e.vazioTitulo}>Tudo em dia</Text>
@@ -3015,21 +2948,21 @@ function TelaInicial() {
         </View>
       ) : (
         <>
-          {equipamentosComPrazo.map(({ item, dias }) => (
+          {alertasVencimento && equipamentosComPrazo.map(({ item, dias }) => (
             <Pressable key={`eq-${item.id}`} onPress={() => abrirEquipamento(item)} accessibilityRole="button" style={e.itemLista}>
               <View style={e.iconeQuadro}><Icone nome="monitor" tamanho={20} /></View>
               <View style={e.itemDados}><Text style={e.linhaTitulo}>{item.hostname}</Text><Text style={e.linhaSub}>Locação • {textoPrazo(dias)}</Text></View>
               <Pilula texto={statusPorDias(dias)} tom={tomDoVencimento(dias)} />
             </Pressable>
           ))}
-          {contratosComPrazo.map(({ c, dias }) => (
+          {alertasVencimento && contratosComPrazo.map(({ c, dias }) => (
             <Pressable key={`ct-${c.id}`} onPress={() => abrirContrato(c)} accessibilityRole="button" style={e.itemLista}>
               <View style={e.iconeQuadro}><Icone nome="cartaoContrato" tamanho={20} /></View>
               <View style={e.itemDados}><Text style={e.linhaTitulo}>{c.fornecedor}</Text><Text style={e.linhaSub}>Contrato {c.numero} • {textoPrazo(dias)}</Text></View>
               <Pilula texto={statusPorDias(dias)} tom={tomDoVencimento(dias)} />
             </Pressable>
           ))}
-          {semResponsavel.length > 0 && (
+          {alertasSemResponsavel && semResponsavel.length > 0 && (
             <Pressable onPress={() => navegarRaiz('lista')} accessibilityRole="button" style={e.itemLista}>
               <View style={e.iconeQuadro}><Icone nome="usuario" tamanho={20} /></View>
               <View style={e.itemDados}><Text style={e.linhaTitulo}>Equipamentos sem responsável</Text><Text style={e.linhaSub}>{semResponsavel.length} {semResponsavel.length === 1 ? 'equipamento precisa' : 'equipamentos precisam'} de um responsável</Text></View>
@@ -3037,7 +2970,8 @@ function TelaInicial() {
             </Pressable>
           )}
         </>
-      ),
+      )}
+      </>,
     );
   }
 
@@ -3064,7 +2998,7 @@ function TelaInicial() {
           {isAdmin && (
             <>
               <Text style={e.codigoRotulo}>CÓDIGO DE CONVITE</Text>
-              <Text style={e.codigoConvite}>{awaitCodigoConviteAtual || '------'}</Text>
+              <Text style={e.codigoConvite}>{codigoConviteAtual || '------'}</Text>
             </>
           )}
         </View>

@@ -3,9 +3,9 @@ import Svg, { Circle, Line, Path, Polygon, Polyline, Rect } from 'react-native-s
 
 export type NomeIcone =
   | 'home' | 'monitor' | 'qr' | 'arquivo' | 'mais' | 'busca' | 'filtro' | 'sino' | 'menu' | 'direita' | 'esquerda' | 'baixo'
-  | 'voltar' | 'usuario' | 'usuarios' | 'telefone' | 'email' | 'cadeado' | 'olho' | 'olhoFechado' | 'calendario' | 'copiar'
+  | 'usuario' | 'usuarios' | 'telefone' | 'email' | 'cadeado' | 'olho' | 'olhoFechado' | 'calendario' | 'copiar'
   | 'editar' | 'alerta' | 'info' | 'mais2' | 'check' | 'fechar' | 'raio' | 'sair' | 'engrenagem' | 'relogio' | 'ferramenta'
-  | 'transferir' | 'predio' | 'etiqueta' | 'hash' | 'chip' | 'baixar' | 'lixeira' | 'cartaoContrato' | 'google' | 'lua' | 'banco';
+  | 'transferir' | 'predio' | 'etiqueta' | 'hash' | 'chip' | 'baixar' | 'lixeira' | 'cartaoContrato' | 'lua';
 
 type Props = { nome: NomeIcone; tamanho?: number; cor?: string; espessura?: number };
 
@@ -29,7 +29,6 @@ export function Icone({ nome, tamanho = 22, cor: corProp, espessura = 2 }: Props
     case 'direita': corpo = (<Polyline {...tr} points="9 18 15 12 9 6" />); break;
     case 'esquerda': corpo = (<Polyline {...tr} points="15 18 9 12 15 6" />); break;
     case 'baixo': corpo = (<Polyline {...tr} points="6 9 12 15 18 9" />); break;
-    case 'voltar': corpo = (<><Line {...tr} x1="19" y1="12" x2="5" y2="12" /><Polyline {...tr} points="12 19 5 12 12 5" /></>); break;
     case 'usuario': corpo = (<><Path {...tr} d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /><Circle {...tr} cx="12" cy="7" r="4" /></>); break;
     case 'usuarios': corpo = (<><Path {...tr} d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" /><Circle {...tr} cx="9" cy="7" r="4" /><Path {...tr} d="M23 21v-2a4 4 0 0 0-3-3.87" /><Path {...tr} d="M16 3.13a4 4 0 0 1 0 7.75" /></>); break;
     case 'telefone': corpo = (<Path {...tr} d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />); break;
@@ -58,8 +57,6 @@ export function Icone({ nome, tamanho = 22, cor: corProp, espessura = 2 }: Props
     case 'baixar': corpo = (<><Path {...tr} d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><Polyline {...tr} points="7 10 12 15 17 10" /><Line {...tr} x1="12" y1="15" x2="12" y2="3" /></>); break;
     case 'lixeira': corpo = (<><Polyline {...tr} points="3 6 5 6 21 6" /><Path {...tr} d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><Path {...tr} d="M10 11v6M14 11v6" /><Path {...tr} d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" /></>); break;
     case 'lua': corpo = (<Path {...tr} d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />); break;
-    case 'banco': corpo = (<><Path {...tr} d="M4 6c0-1.66 3.58-3 8-3s8 1.34 8 3-3.58 3-8 3-8-1.34-8-3z" /><Path {...tr} d="M4 6v6c0 1.66 3.58 3 8 3s8-1.34 8-3V6" /><Path {...tr} d="M4 12v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6" /></>); break;
-    case 'google': corpo = (<><Path fill="#4285F4" d="M22.5 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h5.9a5.05 5.05 0 0 1-2.19 3.31v2.75h3.54c2.07-1.91 3.25-4.72 3.25-8.09z" /><Path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.54-2.75c-.98.66-2.23 1.06-3.74 1.06-2.87 0-5.3-1.94-6.17-4.55H2.18v2.84A11 11 0 0 0 12 23z" /><Path fill="#FBBC05" d="M5.83 14.1a6.6 6.6 0 0 1 0-4.2V7.06H2.18a11 11 0 0 0 0 9.88l3.65-2.84z" /><Path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1A11 11 0 0 0 2.18 7.06l3.65 2.84C6.7 7.32 9.13 5.38 12 5.38z" /></>); break;
   }
   return (
     <Svg width={tamanho} height={tamanho} viewBox="0 0 24 24">

@@ -59,3 +59,38 @@ export function textoPrazo(dias: number | null): string {
   if (dias === 0) return 'Vence hoje';
   return `Vence em ${dias} ${dias === 1 ? 'dia' : 'dias'}`;
 }
+
+/** Data e hora para exibição: DD/MM/AAAA HH:mm (horário local do aparelho). */
+export function dataHoraCompletaParaTela(valor: unknown): string {
+  const texto = String(valor ?? '');
+  if (!texto) return '';
+  const data = new Date(texto);
+  if (Number.isNaN(data.getTime())) return dataApiParaTela(texto);
+  const hh = String(data.getHours()).padStart(2, '0');
+  const mm = String(data.getMinutes()).padStart(2, '0');
+  return `${dataHoraParaTela(texto)} ${hh}:${mm}`;
+}
+
+const chaveData = (texto: string) => `${texto.slice(6, 10)}${texto.slice(3, 5)}${texto.slice(0, 2)}`;
+
+/** Valida uma data DD/MM/AAAA completa; devolve a mensagem de erro ou '' se estiver correta. */
+export function validarDataTela(texto: string, minimo?: string): string {
+  if (texto.length < 10) return '';
+  if (diasAteVencimento(texto) === null) return 'Data inválida. Use o formato DD/MM/AAAA.';
+  const ano = Number(texto.slice(6, 10));
+  if (ano < 2000 || ano > 2100) return 'Informe um ano entre 2000 e 2100.';
+  if (minimo && minimo.length === 10 && chaveData(texto) < chaveData(minimo)) return `A data não pode ser anterior a ${minimo}.`;
+  return '';
+}
+
+/** Duração entre duas datas DD/MM/AAAA, por exemplo "12 meses (365 dias)". Vazio se alguma for inválida. */
+export function duracaoEntreDatas(inicio: string, fim: string): string {
+  if (inicio.length !== 10 || fim.length !== 10 || validarDataTela(inicio) || validarDataTela(fim) || chaveData(fim) < chaveData(inicio)) return '';
+  const a = new Date(Number(inicio.slice(6)), Number(inicio.slice(3, 5)) - 1, Number(inicio.slice(0, 2)));
+  const b = new Date(Number(fim.slice(6)), Number(fim.slice(3, 5)) - 1, Number(fim.slice(0, 2)));
+  const dias = Math.round((b.getTime() - a.getTime()) / 86400000);
+  let meses = (b.getFullYear() - a.getFullYear()) * 12 + (b.getMonth() - a.getMonth());
+  if (b.getDate() < a.getDate()) meses -= 1;
+  const textoMeses = meses > 0 ? `${meses} ${meses === 1 ? 'mês' : 'meses'} ` : '';
+  return `${textoMeses}${meses > 0 ? '(' : ''}${dias} ${dias === 1 ? 'dia' : 'dias'}${meses > 0 ? ')' : ''}`;
+}

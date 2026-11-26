@@ -1,22 +1,24 @@
-# Recuperação de senha por e-mail (sem API própria)
+# Recuperação e troca de senha por e-mail
 
-O app gera um código de 6 dígitos, guarda só o hash (validade 15 min, 5 tentativas, uso único) e envia o e-mail pelo serviço gratuito EmailJS.
+A troca e a recuperação de senha exigem sempre um código enviado ao e-mail da conta (6 dígitos, validade de 15 minutos, 5 tentativas, uso único).
 
-## Configurar o EmailJS (emailjs.com)
-1. Crie uma conta e, em **Email Services**, conecte seu Gmail (ou outro). Copie o **Service ID**.
-2. Em **Email Templates**, crie um template:
-   - **To Email**: `{{to_email}}`
-   - **Subject**: `TechTag - código de recuperação de senha`
-   - **Conteúdo**: `Olá, {{to_name}}! Seu código de recuperação do {{app_name}} é {{codigo}}. Ele vale por {{validade}}.`
-   - Copie o **Template ID**.
+## Com a API (modo central)
+O servidor envia o e-mail pelo Resend. Configure no `server/.env` (ou no painel do Render):
+- `RESEND_API_KEY`: chave criada em resend.com.
+- `EMAIL_FROM`: remetente, por exemplo `TechTag <onboarding@resend.dev>`. Sem domínio verificado, o Resend só entrega para o e-mail da sua própria conta.
+
+## Sem API (modo local)
+O app gera o código, guarda só o hash e envia o e-mail pelo EmailJS (emailjs.com, plano gratuito):
+1. Em **Email Services**, conecte seu Gmail e copie o **Service ID**.
+2. Em **Email Templates**, crie um template com **To Email** `{{to_email}}`, assunto `TechTag - código de recuperação` e texto `Olá, {{to_name}}! Seu código é {{codigo}}. Vale por {{validade}}.` Copie o **Template ID**.
 3. Em **Account > General**, copie a **Public Key**.
-4. Em **Account > Security**, habilite o uso da API do EmailJS por aplicativos não-navegador (necessário para apps mobile).
-5. Preencha no `.env` da raiz do projeto:
+4. Em **Account > Security**, habilite o uso da API por aplicativos que não são de navegador.
+5. No `.env` da raiz:
 ```
-EXPO_PUBLIC_EMAILJS_SERVICE_ID=...
-EXPO_PUBLIC_EMAILJS_TEMPLATE_ID=...
-EXPO_PUBLIC_EMAILJS_PUBLIC_KEY=...
+EXPO_PUBLIC_EMAILJS_SERVICE_ID=service_xxxxx
+EXPO_PUBLIC_EMAILJS_TEMPLATE_ID=template_xxxxx
+EXPO_PUBLIC_EMAILJS_PUBLIC_KEY=xxxxxxxx
 ```
 6. Reinicie com `npx expo start -c`.
 
-Observação: a chave pública do EmailJS fica embutida no app (é como o serviço funciona sem servidor). Para produção, use a API do projeto (`server/`), que envia o e-mail pelo servidor.
+A chave pública do EmailJS fica dentro do app, o que é aceitável para demonstração. Em produção, use o modo central.

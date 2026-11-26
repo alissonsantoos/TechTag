@@ -1,41 +1,35 @@
-# Estrutura do projeto TechTag
+# Estrutura do projeto
 
 ```text
 TechTag/
-├── assets/                 # Ícones, splash e imagens da aplicação
-├── database/               # Esquema SQLite local
-├── docs/                   # Histórico de implementação e roteiro offline
-├── server/                 # API REST, PostgreSQL e configuração Docker
-│   ├── sql/                 # Esquema PostgreSQL
-│   └── src/                 # Código da API Express
+├── assets/images/           # Ícone, splash e logo
+├── docs/
+│   ├── API-E-SUPABASE.md    # Rotas da API, regras de negócio, Supabase e Render
+│   ├── RECUPERACAO-EMAIL.md # Envio do código de recuperação (EmailJS)
+│   └── ESTRUTURA.md
+├── server/                  # API Node.js/Express + PostgreSQL
+│   ├── src/server.js        # Rotas, validações e regras de negócio
+│   ├── sql/                 # schema.postgresql.sql e supabase.sql
+│   └── docker-compose.yml   # PostgreSQL local (opcional)
 ├── src/
-│   ├── api.ts               # Cliente HTTP e sessão da API
-│   ├── app/                 # Rotas e telas Expo Router
-│   ├── components/          # Componentes reutilizáveis
-│   ├── constants/           # Tema e constantes
-│   ├── hooks/               # Hooks compartilhados
-│   └── styles/              # Estilos das telas
-├── .env.example             # Modelo de configuração do aplicativo
-├── app.json                 # Configuração Expo
-├── package.json             # Scripts e dependências mobile
-└── README.md                # Guia principal
+│   ├── app/
+│   │   ├── _layout.tsx      # Layout raiz (Expo Router)
+│   │   └── index.tsx        # Telas e lógica do aplicativo
+│   ├── components/
+│   │   ├── Icone.tsx        # Ícones SVG
+│   │   └── ui.tsx           # Cabeçalho, campos, seletor, data, barra inferior
+│   ├── database/banco.ts    # SQLite local: tabelas e migrações
+│   ├── services/api.ts      # Cliente HTTP da API central
+│   ├── styles/
+│   │   ├── tema.ts          # Paletas clara/escura e estilos
+│   │   └── TemaContext.tsx  # Tema escolhido e salvo no aparelho
+│   ├── types/index.ts       # Tipos compartilhados
+│   └── utils/
+│       ├── datas.ts         # Formatação e validação de datas
+│       ├── limites.ts       # Limites de caracteres e máscara de telefone
+│       └── senha.ts         # Regras de força da senha
+├── app.json                 # Configuração do Expo
+├── eas.json                 # Perfis de build (APK)
+├── render.yaml              # Deploy da API no Render
+└── package.json
 ```
-
-## Comandos principais
-
-Na pasta `TechTag/`:
-
-```bash
-npm install
-npm run typecheck
-npx expo start
-```
-
-Na pasta `TechTag/server/`, para iniciar a API:
-
-```bash
-npm install
-npm run dev
-```
-
-Os arquivos `.env` são locais e não devem ser compartilhados. Copie os modelos `.env.example` e preencha os valores no seu ambiente.

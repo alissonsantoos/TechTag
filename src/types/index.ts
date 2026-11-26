@@ -22,7 +22,7 @@ export type Tela =
   | 'contratos' | 'contratoDetalhe' | 'contratoForm'
   | 'responsaveis' | 'responsavelDetalhe' | 'editarResponsavel'
   | 'historico' | 'ocorrencia'
-  | 'perfil' | 'editarPerfil' | 'alterarSenha' | 'notificacoes' | 'sobre'
+  | 'perfil' | 'editarPerfil' | 'notificacoes' | 'sobre'
   | 'equipe' | 'relatorios';
 
 export type Contrato = { id: string; fornecedor: string; numero: string; data_inicio: string; data_vencimento: string; observacoes: string };

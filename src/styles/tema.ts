@@ -48,13 +48,11 @@ export function criarEstilos(cores: Paleta) {
   },
   cabecalhoLinha: { flexDirection: 'row', alignItems: 'center', minHeight: 40 },
   cabecalhoTitulo: { flex: 1, color: '#FFFFFF', fontSize: 18, fontWeight: '700' },
-  cabecalhoTituloCentro: { textAlign: 'center' },
   cabecalhoBotao: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
   cabecalhoAcoes: { flexDirection: 'row', alignItems: 'center' },
   cabecalhoMarca: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
   cabecalhoLogo: { width: 30, height: 30, tintColor: '#FFFFFF' },
   cabecalhoMarcaTexto: { color: '#FFFFFF', fontSize: 22, fontWeight: '800', marginLeft: 8 },
-  cabecalhoGrande: { paddingBottom: 70 },
   sinoPonto: { position: 'absolute', top: 7, right: 8, width: 9, height: 9, borderRadius: 5, backgroundColor: '#FF6B5E', borderWidth: 1, borderColor: cores.fundoAzul },
 
   // ---------- cartões ----------
@@ -107,7 +105,7 @@ export function criarEstilos(cores: Paleta) {
   secaoCartao: { backgroundColor: cores.branco, borderRadius: 16, borderWidth: 1, borderColor: cores.azulBorda, padding: 14, marginTop: 14 },
   secaoCartaoTitulo: { fontSize: 13, fontWeight: '800', color: cores.azul, letterSpacing: 0.6 },
   resumoContratos: { flexDirection: 'row', marginTop: 4, marginBottom: 4 },
-  resumoContratoBox: { flex: 1, backgroundColor: cores.branco, borderRadius: 14, borderWidth: 1, borderColor: cores.azulBorda, paddingVertical: 10, paddingHorizontal: 12, marginRight: 8 },
+  resumoContratoBox: { flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0, backgroundColor: cores.branco, borderRadius: 14, borderWidth: 1, borderColor: cores.azulBorda, paddingVertical: 10, paddingHorizontal: 12, marginRight: 8 },
   resumoContratoNumero: { fontSize: 22, fontWeight: '800' },
   resumoContratoRotulo: { fontSize: 12, fontWeight: '700', color: cores.secundario, marginTop: 1 },
   cartaoContratoItem: { flexDirection: 'row', alignItems: 'stretch', backgroundColor: cores.branco, borderRadius: 16, borderWidth: 1, borderColor: cores.azulBorda, marginBottom: 10, overflow: 'hidden' },
@@ -119,7 +117,6 @@ export function criarEstilos(cores: Paleta) {
   contratoLado: { alignItems: 'flex-end', justifyContent: 'space-between', alignSelf: 'stretch' },
   seloContrato: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999 },
   seloContratoPonto: { width: 7, height: 7, borderRadius: 4, marginRight: 6 },
-  contagemFiltro: { fontSize: 13.5, fontWeight: '800' },
   ajuda: { fontSize: 12.5, color: cores.secundario, marginTop: 6, lineHeight: 18 },
   campoBusca: { flexDirection: 'row', alignItems: 'center', backgroundColor: cores.branco, borderRadius: 12, paddingHorizontal: 12, borderWidth: 1, borderColor: cores.azulBorda },
   campoBuscaInput: { flex: 1, paddingVertical: 11, paddingLeft: 8, fontSize: 14.5, color: cores.texto },
@@ -184,7 +181,6 @@ export function criarEstilos(cores: Paleta) {
   cartaoQr: { alignItems: 'center', backgroundColor: cores.branco, borderRadius: 16, borderWidth: 1, borderColor: cores.azulBorda, padding: 16, marginTop: 6 },
 
   // ---------- contratos ----------
-  linhaContrato: { flexDirection: 'row', alignItems: 'center', paddingVertical: 11 },
   contratoFornecedor: { fontSize: 15, fontWeight: '800', color: cores.titulo },
   contratoNumero: { fontSize: 13, color: cores.secundario, marginTop: 1 },
   contratoPrazo: { fontSize: 12.5, fontWeight: '700', marginTop: 1 },
@@ -244,11 +240,6 @@ export function criarEstilos(cores: Paleta) {
   loginLogo: { width: 96, height: 96 },
   loginTitulo: { color: cores.titulo, fontSize: 36, fontWeight: '800', marginTop: 4 },
   loginSubtitulo: { color: cores.secundario, fontSize: 14, marginTop: 4, textAlign: 'center' },
-  loginSeparador: { flexDirection: 'row', alignItems: 'center', marginVertical: 14 },
-  loginSeparadorLinha: { flex: 1, height: 1, backgroundColor: cores.azulBorda },
-  loginSeparadorTexto: { marginHorizontal: 12, color: cores.secundario, fontSize: 13 },
-  botaoGoogle: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: cores.azulBotao, borderRadius: 12, paddingVertical: 13, backgroundColor: cores.branco },
-  botaoGoogleTexto: { marginLeft: 10, color: cores.azulBotao, fontWeight: '800', fontSize: 15 },
   loginRodape: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', marginTop: 22 },
   loginRodapeTexto: { color: cores.secundario, fontSize: 13.5 },
   cartaoCriarConta: { backgroundColor: cores.branco, borderRadius: 24, borderWidth: 2, borderColor: cores.azulEscuro, overflow: 'hidden', marginBottom: 12 },
@@ -266,8 +257,6 @@ export function criarEstilos(cores: Paleta) {
   requisitoPendente: { color: cores.secundario, fontSize: 12.5, marginRight: 6 },
   avisoOk: { color: cores.verdeTexto, fontSize: 12.5, fontWeight: '700', marginTop: 6 },
   avisoErro: { color: cores.vermelhoTexto, fontSize: 12.5, fontWeight: '700', marginTop: 6 },
-  caixaInfo: { backgroundColor: cores.azulClaro, borderRadius: 10, padding: 12, marginTop: 12 },
-  caixaInfoTexto: { color: cores.titulo, fontSize: 13, lineHeight: 19 },
 
   // ---------- leitor de QR ----------
   leitorTela: { flex: 1, backgroundColor: '#0B1220' },

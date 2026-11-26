@@ -4,11 +4,13 @@ import { Image, Modal, Platform, Pressable, ScrollView, Text, TextInput, View, t
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTema } from '../styles/TemaContext';
 import { Icone, type NomeIcone } from './Icone';
+import { validarDataTela } from '../utils/datas';
+import { LIMITES } from '../utils/limites';
 import { avaliarSenha } from '../utils/senha';
 
 /** Cabeçalho azul das telas internas: voltar, título e ações à direita. */
 export function Cabecalho(props: { titulo?: string; aoVoltar?: () => void; esquerda?: React.ReactNode; centro?: React.ReactNode; direita?: React.ReactNode; filhos?: React.ReactNode; plano?: boolean }) {
-  const { e, cores } = useTema();
+  const { e } = useTema();
   const insets = useSafeAreaInsets();
   return (
     <View style={[e.cabecalho, { paddingTop: 8 + insets.top }, props.plano && { borderBottomLeftRadius: 0, borderBottomRightRadius: 0, paddingBottom: 8 }]}>
@@ -27,7 +29,7 @@ export function Cabecalho(props: { titulo?: string; aoVoltar?: () => void; esque
 }
 
 export function BotaoIcone(props: { nome: NomeIcone; aoPressionar: () => void; rotulo: string; cor?: string; ponto?: boolean }) {
-  const { e, cores } = useTema();
+  const { e } = useTema();
   return (
     <Pressable onPress={props.aoPressionar} accessibilityRole="button" accessibilityLabel={props.rotulo} hitSlop={6} style={e.cabecalhoBotao}>
       <Icone nome={props.nome} cor={props.cor ?? '#FFFFFF'} tamanho={22} />
@@ -38,7 +40,7 @@ export function BotaoIcone(props: { nome: NomeIcone; aoPressionar: () => void; r
 
 export type TomPilula = 'azul' | 'verde' | 'laranja' | 'vermelha';
 export function Pilula({ texto, tom }: { texto: string; tom: TomPilula }) {
-  const { e, cores } = useTema();
+  const { e } = useTema();
   const fundo = { azul: e.pilulaAzul, verde: e.pilulaVerde, laranja: e.pilulaLaranja, vermelha: e.pilulaVermelha }[tom];
   const cor = { azul: e.pilulaAzulTexto, verde: e.pilulaVerdeTexto, laranja: e.pilulaLaranjaTexto, vermelha: e.pilulaVermelhaTexto }[tom];
   return (
@@ -49,7 +51,7 @@ export function Pilula({ texto, tom }: { texto: string; tom: TomPilula }) {
 }
 
 export function Botao(props: { texto: string; aoPressionar: () => void; tipo?: 'primario' | 'secundario' | 'perigo'; desabilitado?: boolean }) {
-  const { e, cores } = useTema();
+  const { e } = useTema();
   const tipo = props.tipo ?? 'primario';
   return (
     <Pressable
@@ -65,7 +67,7 @@ export function Botao(props: { texto: string; aoPressionar: () => void; tipo?: '
 }
 
 export function Rotulo({ texto, obrigatorio }: { texto: string; obrigatorio?: boolean }) {
-  const { e, cores } = useTema();
+  const { e } = useTema();
   return <Text style={e.rotulo}>{texto}{obrigatorio ? <Text style={e.obrigatorio}> *</Text> : null}</Text>;
 }
 
@@ -76,6 +78,7 @@ export function CampoTexto(props: TextInputProps & { rotulo: string; obrigatorio
     <>
       <Rotulo texto={rotulo} obrigatorio={obrigatorio} />
       <TextInput placeholderTextColor={cores.placeholder} accessibilityLabel={obrigatorio ? `${rotulo}, obrigatório` : rotulo} style={[e.campo, style]} {...resto} />
+      {resto.multiline && resto.maxLength ? <Text style={[e.ajuda, { textAlign: 'right', marginTop: 4 }]}>{String(resto.value ?? '').length}/{resto.maxLength}</Text> : null}
     </>
   );
 }
@@ -94,6 +97,7 @@ export function CampoSenha(props: { rotulo: string; valor: string; aoMudar: (v: 
           placeholder={props.placeholder}
           placeholderTextColor={cores.placeholder}
           secureTextEntry={!visivel}
+          maxLength={LIMITES.senha}
           autoCapitalize="none"
           autoCorrect={false}
           autoComplete={props.novo ? 'new-password' : 'current-password'}
@@ -130,7 +134,7 @@ export function RequisitosSenha({ senha }: { senha: string }) {
 }
 
 export function AvisoConfirmacao({ senha, confirmacao }: { senha: string; confirmacao: string }) {
-  const { e, cores } = useTema();
+  const { e } = useTema();
   if (!confirmacao) return null;
   const igual = senha === confirmacao;
   return <Text style={igual ? e.avisoOk : e.avisoErro} accessibilityLiveRegion="polite">{igual ? '✓ As senhas coincidem.' : '✕ As senhas não coincidem.'}</Text>;
@@ -178,7 +182,7 @@ export function Seletor(props: { rotulo: string; obrigatorio?: boolean; valor: s
 }
 
 export function Radio(props: { texto: string; ativo: boolean; aoPressionar: () => void }) {
-  const { e, cores } = useTema();
+  const { e } = useTema();
   return (
     <Pressable onPress={props.aoPressionar} accessibilityRole="radio" accessibilityState={{ selected: props.ativo }} style={e.radio}>
       <View style={e.radioBola}>{props.ativo && <View style={e.radioMiolo} />}</View>
@@ -188,7 +192,7 @@ export function Radio(props: { texto: string; ativo: boolean; aoPressionar: () =
 }
 
 export function Avatar({ nome, foto }: { nome: string; foto?: string }) {
-  const { e, cores } = useTema();
+  const { e } = useTema();
   if (foto) return <Image source={{ uri: foto }} style={e.avatarImagem} />;
   const partes = nome.trim().split(/\s+/).filter(Boolean);
   const iniciais = ((partes[0]?.[0] ?? '?') + (partes.length > 1 ? partes[partes.length - 1][0] : '')).toUpperCase();
@@ -271,12 +275,12 @@ export function somarMeses(texto: string, meses: number): string {
 }
 
 /** Campo de data com máscara DD/MM/AAAA, calendário nativo e atalhos opcionais. */
-export function CampoData(props: { rotulo: string; obrigatorio?: boolean; valor: string; aoMudar: (v: string) => void; atalhos?: Array<{ rotulo: string; valor: string }> }) {
+export function CampoData(props: { rotulo: string; obrigatorio?: boolean; valor: string; aoMudar: (v: string) => void; atalhos?: Array<{ rotulo: string; valor: string }>; minimo?: string }) {
   const { e, cores, escuro } = useTema();
   const [aberto, setAberto] = useState(false);
   const insets = useSafeAreaInsets();
-  const completo = props.valor.length === 10;
-  const invalida = completo && !textoParaData(props.valor);
+  const erro = validarDataTela(props.valor, props.minimo);
+  const invalida = !!erro;
   const [rascunho, setRascunho] = useState<Date | null>(null);
 
   function aoEscolher(evento: DateTimePickerEvent, data?: Date) {
@@ -306,7 +310,7 @@ export function CampoData(props: { rotulo: string; obrigatorio?: boolean; valor:
           <Icone nome="calendario" cor={cores.azul} tamanho={20} />
         </Pressable>
       </View>
-      {invalida && <Text style={e.avisoErro}>Data inválida. Use o formato DD/MM/AAAA.</Text>}
+      {invalida ? <Text style={e.avisoErro}>{erro}</Text> : <Text style={e.ajuda}>Formato DD/MM/AAAA.</Text>}
       {!!props.atalhos?.length && (
         <View style={e.atalhosLinha}>
           {props.atalhos.map((a) => (
@@ -317,14 +321,14 @@ export function CampoData(props: { rotulo: string; obrigatorio?: boolean; valor:
         </View>
       )}
       {aberto && Platform.OS === 'android' && (
-        <DateTimePicker value={textoParaData(props.valor) ?? new Date()} mode="date" onChange={aoEscolher} />
+        <DateTimePicker value={textoParaData(props.valor) ?? new Date()} mode="date" minimumDate={textoParaData(props.minimo ?? '') ?? undefined} onChange={aoEscolher} />
       )}
       {Platform.OS === 'ios' && (
         <Modal visible={aberto} transparent animationType="fade" onRequestClose={() => setAberto(false)}>
           <Pressable style={e.modalFundo} onPress={() => setAberto(false)}>
             <Pressable style={[e.modalFolha, { paddingBottom: 16 + insets.bottom }]} onPress={() => undefined}>
               <Text style={e.modalTitulo}>{props.rotulo}</Text>
-              <DateTimePicker value={rascunho ?? new Date()} mode="date" display="inline" themeVariant={escuro ? 'dark' : 'light'} locale="pt-BR" onChange={aoEscolher} />
+              <DateTimePicker value={rascunho ?? new Date()} mode="date" display="inline" minimumDate={textoParaData(props.minimo ?? '') ?? undefined} themeVariant={escuro ? 'dark' : 'light'} locale="pt-BR" onChange={aoEscolher} />
               <View style={{ paddingHorizontal: 18 }}>
                 <Botao texto="Confirmar data" aoPressionar={() => { props.aoMudar(dataParaTexto(rascunho ?? new Date())); setAberto(false); }} />
               </View>

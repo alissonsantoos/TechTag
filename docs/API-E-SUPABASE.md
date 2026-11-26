@@ -57,3 +57,4 @@ O endereço da API é gravado dentro do APK na hora do build (`EXPO_PUBLIC_API_U
 - Série de monitor só é aceita para Desktop e Servidor.
 - Status válidos: em_uso, estoque (Disponível), manutencao, baixado. Equipamento em estoque ou baixado não pode ter responsável.
 - Ao subir, a API atualiza sozinha a restrição de status do banco (aceita `baixado`).
+- Limites de caracteres: número de série (equipamento e monitor) e número do contrato aceitam no máximo 20; hostname 30, patrimônio 20, marca 30, modelo 40, fornecedor 60, observações e descrições 300.
