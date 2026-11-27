@@ -81,19 +81,24 @@ const senhaNova = z.string({ required_error: 'Informe a nova senha.' })
   .regex(/[A-Za-zÀ-ÿ]/, 'A senha precisa ter ao menos uma letra.')
   .regex(/\d/, 'A senha precisa ter ao menos um número.');
 
-// ---- E-mail transacional (Resend) ----
-const emailConfigurado = () => Boolean(process.env.RESEND_API_KEY) && !/change_me/i.test(process.env.RESEND_API_KEY)
+const emailJsConfigurado = () => ['EMAILJS_SERVICE_ID', 'EMAILJS_TEMPLATE_ID', 'EMAILJS_PUBLIC_KEY', 'EMAILJS_PRIVATE_KEY'].every(k => Boolean(process.env[k]?.trim()));
+const usarEmailJs = () => process.env.EMAIL_PROVIDER === 'emailjs';
+const emailConfigurado = () => usarEmailJs() ? emailJsConfigurado() : Boolean(process.env.RESEND_API_KEY) && !/change_me/i.test(process.env.RESEND_API_KEY)
   && Boolean(process.env.EMAIL_FROM) && !process.env.EMAIL_FROM.includes('seu-dominio-verificado.com');
-async function enviarEmail(para, assunto, texto) {
+async function enviarEmail(para, assunto, texto, codigo) {
   try {
-    const r = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
+    if (usarEmailJs() && !codigo) return true;
+    const r = usarEmailJs() ? await fetch('https://api.emailjs.com/api/v1.0/email/send', {
+      method: 'POST', signal: AbortSignal.timeout(15000), headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ service_id: process.env.EMAILJS_SERVICE_ID, template_id: process.env.EMAILJS_TEMPLATE_ID, user_id: process.env.EMAILJS_PUBLIC_KEY, accessToken: process.env.EMAILJS_PRIVATE_KEY, template_params: { to_email: para, to_name: 'usuário', codigo, validade: '15 minutos', app_name: 'TechTag' } }),
+    }) : await fetch('https://api.resend.com/emails', {
+      method: 'POST', signal: AbortSignal.timeout(15000),
       headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ from: process.env.EMAIL_FROM, to: [para], subject: assunto, text: texto }),
     });
-    if (!r.ok) console.error('Falha no envio de e-mail:', r.status);
+    if (!r.ok) console.error('Falha no provedor de e-mail:', usarEmailJs() ? 'EmailJS' : 'Resend', r.status);
     return r.ok;
-  } catch (e) { console.error('Falha no envio de e-mail:', e.message); return false; }
+  } catch (e) { console.error('Falha no envio de e-mail:', e.name); return false; }
 }
 const hashCodigo = (email, codigo) => createHmac('sha256', process.env.JWT_SECRET).update(`${email}:${codigo}`).digest('hex');
 const iguais = (a, b) => { const x = Buffer.from(a, 'hex'), y = Buffer.from(b, 'hex'); return x.length === y.length && timingSafeEqual(x, y); };
@@ -179,7 +184,7 @@ const MAX_TENTATIVAS_CODIGO = 5;
 app.post('/api/auth/forgot-password', asyncRoute(async (req, res) => {
   const input = z.object({ email: z.string().trim().email('Informe um e-mail válido.').max(254) }).parse(req.body);
   if (!emailConfigurado()) {
-    return res.status(503).json({ erro: 'Recuperação por e-mail ainda não está configurada no servidor. Configure RESEND_API_KEY e EMAIL_FROM.' });
+    return res.status(503).json({ erro: 'Recuperação por e-mail ainda não está configurada no servidor. Confira EMAIL_PROVIDER e as credenciais do provedor no servidor.' });
   }
   const email = input.email.toLowerCase();
   // Os limites valem para qualquer e-mail (cadastrado ou não), para não revelar quem tem conta.
@@ -196,7 +201,7 @@ app.post('/api/auth/forgot-password', asyncRoute(async (req, res) => {
     "INSERT INTO recuperacao_senhas(email,codigo_hash,expira_em,tentativas) VALUES($1,$2,now() + interval '15 minutes',0)",
     [email, hashCodigo(email, codigo)],
   );
-  const enviado = await enviarEmail(email, 'Código de recuperação da senha do TechTag', `Seu código para redefinir a senha do TechTag é ${codigo}. Ele expira em 15 minutos e só funciona uma vez. Se você não solicitou esta alteração, ignore este e-mail.`);
+  const enviado = await enviarEmail(email, 'Código de recuperação da senha do TechTag', `Seu código para redefinir a senha do TechTag é ${codigo}. Ele expira em 15 minutos e só funciona uma vez. Se você não solicitou esta alteração, ignore este e-mail.`, codigo);
   if (!enviado) {
     await pool.query('DELETE FROM recuperacao_senhas WHERE email=$1', [email]);
     janelas.delete(`forgot:email:${email}`);
@@ -205,42 +210,46 @@ app.post('/api/auth/forgot-password', asyncRoute(async (req, res) => {
   res.json({ ok: true, mensagem: 'Se a conta existir, o código será enviado.' });
 }));
 
-app.post('/api/auth/reset-password', asyncRoute(async (req, res) => {
-  const input = z.object({
-    email: z.string().trim().email('Informe um e-mail válido.').max(254),
-    codigo: z.string().regex(/^\d{6}$/, 'O código tem 6 dígitos.'),
-    novaSenha: senhaNova,
-  }).parse(req.body);
-  const email = input.email.toLowerCase();
-  const esperaIp = limitar(`reset:ip:${req.ip}`, 20, 15 * 60_000);
-  if (esperaIp) return bloquear(res, esperaIp);
-  const invalido = { erro: 'Código inválido ou expirado. Solicite outro código.' };
-  const rec = await pool.query('SELECT id,codigo_hash,expira_em,tentativas FROM recuperacao_senhas WHERE email=$1 ORDER BY criado_em DESC LIMIT 1', [email]);
-  if (!rec.rowCount || new Date(rec.rows[0].expira_em) <= new Date()) return res.status(400).json(invalido);
+const dadosCodigo = z.object({ email: z.string().trim().email().max(254), codigo: z.string().regex(/^\d{6}$/) });
+async function validarCodigo(client, email, codigo) {
+  const rec = await client.query('SELECT id,codigo_hash,expira_em,tentativas FROM recuperacao_senhas WHERE email=$1 ORDER BY criado_em DESC LIMIT 1 FOR UPDATE', [email]);
   const registro = rec.rows[0];
-  if (registro.tentativas >= MAX_TENTATIVAS_CODIGO) {
-    await pool.query('DELETE FROM recuperacao_senhas WHERE email=$1', [email]);
-    return res.status(400).json({ erro: 'Muitas tentativas incorretas. Solicite um novo código.' });
+  if (!registro || new Date(registro.expira_em) <= new Date() || registro.tentativas >= MAX_TENTATIVAS_CODIGO) return null;
+  if (!iguais(hashCodigo(email, codigo), registro.codigo_hash)) {
+    await client.query('UPDATE recuperacao_senhas SET tentativas=tentativas+1 WHERE id=$1', [registro.id]);
+    return null;
   }
-  if (!iguais(hashCodigo(email, input.codigo), registro.codigo_hash)) {
-    const upd = await pool.query('UPDATE recuperacao_senhas SET tentativas = tentativas + 1 WHERE id=$1 RETURNING tentativas', [registro.id]);
-    const restantes = MAX_TENTATIVAS_CODIGO - (upd.rows[0]?.tentativas ?? MAX_TENTATIVAS_CODIGO);
-    if (restantes <= 0) {
-      await pool.query('DELETE FROM recuperacao_senhas WHERE email=$1', [email]);
-      return res.status(400).json({ erro: 'Código incorreto. Limite de tentativas atingido: solicite um novo código.' });
+  return registro;
+}
+async function processarCodigo(req, res, redefinir) {
+  const input = (redefinir ? dadosCodigo.extend({ novaSenha: senhaNova }) : dadosCodigo).parse(req.body);
+  const email = input.email.toLowerCase();
+  const espera = limitar(`reset:ip:${req.ip}`, 20, 15 * 60_000);
+  if (espera) return bloquear(res, espera);
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const registro = await validarCodigo(client, email, input.codigo);
+    if (!registro) {
+      await client.query('COMMIT');
+      return res.status(400).json({ erro: 'Código inválido, expirado ou limite de tentativas atingido.' });
     }
-    return res.status(400).json({ erro: `Código incorreto. Restam ${restantes} tentativa${restantes > 1 ? 's' : ''}.` });
-  }
-  const atualizado = await pool.query(
-    `UPDATE usuarios SET senha_hash=$1, ${SET_SENHA_ALTERADA}atualizado_em=now() WHERE email=$2 AND ativo=true RETURNING id`,
-    [await bcrypt.hash(input.novaSenha, 12), email],
-  );
-  await pool.query('DELETE FROM recuperacao_senhas WHERE email=$1', [email]);
-  if (!atualizado.rowCount) return res.status(400).json(invalido);
-  janelas.delete(`login:${req.ip}:${email}`);
-  if (emailConfigurado()) void enviarEmail(email, 'Sua senha do TechTag foi redefinida', 'A senha da sua conta TechTag foi redefinida com um código de recuperação. Se não foi você, solicite uma nova redefinição agora e avise o administrador da sua equipe.');
-  res.json({ ok: true, mensagem: 'Senha redefinida com sucesso.' });
-}));
+    if (redefinir) {
+      const atualizado = await client.query(`UPDATE usuarios SET senha_hash=$1, ${SET_SENHA_ALTERADA}atualizado_em=now() WHERE email=$2 AND ativo=true RETURNING id`, [await bcrypt.hash(input.novaSenha, 12), email]);
+      if (!atualizado.rowCount) { await client.query('ROLLBACK'); return res.status(400).json({ erro: 'Código inválido ou expirado.' }); }
+      await client.query('DELETE FROM recuperacao_senhas WHERE email=$1', [email]);
+    }
+    await client.query('COMMIT');
+    if (redefinir) {
+      janelas.delete(`login:${req.ip}:${email}`);
+      if (emailConfigurado() && !usarEmailJs()) void enviarEmail(email, 'Sua senha do TechTag foi redefinida', 'Se não foi você, solicite uma nova redefinição.');
+    }
+    return res.json({ ok: true });
+  } catch (erro) { await client.query('ROLLBACK'); throw erro; }
+  finally { client.release(); }
+}
+app.post('/api/auth/verify-reset-code', asyncRoute((req, res) => processarCodigo(req, res, false)));
+app.post('/api/auth/reset-password', asyncRoute((req, res) => processarCodigo(req, res, true)));
 
 const TIPOS_EQUIPAMENTO = ['Desktop', 'Notebook', 'Servidor', 'Access Point (AP)', 'Switch', 'Roteador', 'Firewall', 'Impressora', 'Tablet', 'Smartphone', 'Outro'];
 const STATUS_EQUIPAMENTO = ['em_uso', 'estoque', 'manutencao', 'baixado'];

@@ -289,6 +289,7 @@ function TelaInicial() {
   const [confirmarSenhaRecuperacao, setConfirmarSenhaRecuperacao] = useState('');
   const [codigoEnviado, setCodigoEnviado] = useState(false);
   const [codigoVerificado, setCodigoVerificado] = useState(false);
+  const [verificandoCodigo, setVerificandoCodigo] = useState(false);
   const [trocaSenhaLogado, setTrocaSenhaLogado] = useState(false);
   const [alertasVencimento, setAlertasVencimento] = useState(() => Preferencias.getItemSync('alerta_vencimento') !== 'nao');
   const [alertasSemResponsavel, setAlertasSemResponsavel] = useState(() => Preferencias.getItemSync('alerta_sem_responsavel') !== 'nao');
@@ -512,7 +513,7 @@ function TelaInicial() {
         responsaveisRemotos = responsaveisCache || []; sessao = sessaoCache;
       }
       let membros: MembroEquipe[] = [];
-      if (sessao.instituicao.tipo === 'profissional') {
+      if (usarRede && sessao.instituicao.tipo === 'profissional') {
         try { membros = await requisicaoApi<MembroEquipe[]>('/api/equipe'); } catch { membros = []; }
       }
       setEquipamentos(registros.map(paraEquipamento));
@@ -594,6 +595,7 @@ function TelaInicial() {
   }
 
   async function cadastrarUsuario() {
+    if (entrando) return;
     if (!banco) {
       Alert.alert('Aguarde', 'O banco de dados ainda está carregando.');
       return;
@@ -715,17 +717,19 @@ function TelaInicial() {
     reautenticando.current = true;
     try {
       const sessao = await requisicaoApi<SessaoApi>('/api/auth/login', { method: 'POST', body: JSON.stringify(credencial) }, TEMPO_LONGO_MS);
-      credenciaisSegundoPlano.current = null;
+      if (credenciaisSegundoPlano.current !== credencial) return;
       configurarToken(sessao.token);
       await guardarCache(`sessao:${sessao.instituicao.id}`, sessao);
       await salvarCredencialOffline(sessao, credencial.senha);
+      if (credenciaisSegundoPlano.current !== credencial) return;
+      credenciaisSegundoPlano.current = null;
       aplicarSessaoLocal(sessao);
       setServidorOnline(true);
       // Só atualiza a tela com os dados do servidor se não houver alterações offline esperando envio (para não sobrescrevê-las).
       if ((await contarPendencias()) === 0) await carregarDadosInstituicao(sessao.instituicao.id);
       void sincronizarFila();
     } catch (erro) {
-      if (ehErroDeConexao(erro)) return; // sem conexão: tenta de novo no próximo ciclo
+      if (credenciaisSegundoPlano.current !== credencial || ehErroDeConexao(erro)) return;
       credenciaisSegundoPlano.current = null;
       await banco.runAsync('DELETE FROM autenticacao_offline WHERE email = ? COLLATE NOCASE;', credencial.email);
       Alert.alert('Entre novamente', `${erro instanceof Error ? erro.message : 'O servidor não reconheceu esta conta.'}\n\nSua sessão neste aparelho foi encerrada. Se a conta foi criada só neste aparelho (modo local), ela não existe no banco central.`);
@@ -952,7 +956,7 @@ function TelaInicial() {
     }
     setEnviandoCodigo(true);
     try {
-      if (API_CENTRAL_ATIVA) await requisicaoApi('/api/auth/forgot-password', { method: 'POST', body: JSON.stringify({ email }) });
+      if (API_CENTRAL_ATIVA) await requisicaoApi('/api/auth/forgot-password', { method: 'POST', body: JSON.stringify({ email }) }, TEMPO_LONGO_MS);
       else await enviarCodigoLocal(email);
       setEmailRecuperacao(email);
       setCodigoRecuperacao('');
@@ -1037,7 +1041,11 @@ function TelaInicial() {
     const salt = await gerarSalt();
     const hash = await calcularHash(salt, codigo);
     await banco.runAsync('UPDATE usuarios SET recuperacao_salt = ?, recuperacao_hash = ?, recuperacao_expira = ?, recuperacao_tentativas = 0 WHERE id = ?;', salt, hash, Date.now() + 15 * 60000, usuario.id);
+    const controlador = new AbortController();
+    const timer = setTimeout(() => controlador.abort(), 20000);
+    try {
     const resposta = await fetch('https://api.emailjs.com/api/v1.0/email/send', {
+      signal: controlador.signal,
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1046,10 +1054,13 @@ function TelaInicial() {
       }),
     });
     if (!resposta.ok) {
-      await limparCodigoRecuperacao(usuario.id);
       const detalhe = (await resposta.text()).slice(0, 140);
       throw new Error(`Não foi possível enviar o e-mail (${detalhe || resposta.status}). Confira as chaves do EmailJS.`);
     }
+    } catch (erro) {
+      await limparCodigoRecuperacao(usuario.id);
+      throw erro;
+    } finally { clearTimeout(timer); }
   }
 
   /** Confere o código local: validade, no máximo 5 tentativas e hash. */
@@ -1071,14 +1082,20 @@ function TelaInicial() {
   /** Passo 2 da recuperação: confere o código antes de liberar a tela de nova senha. */
   async function verificarCodigoRecuperacao() {
     if (!/^\d{6}$/.test(codigoRecuperacao.trim())) { Alert.alert('Código incompleto', 'Digite o código de 6 dígitos que enviamos por e-mail.'); return; }
-    if (API_CENTRAL_ATIVA) { setCodigoVerificado(true); return; }
+    if (verificandoCodigo) return;
+    setVerificandoCodigo(true);
     try {
+      if (API_CENTRAL_ATIVA) {
+        await requisicaoApi('/api/auth/verify-reset-code', { method: 'POST', body: JSON.stringify({ email: emailRecuperacao.trim().toLowerCase(), codigo: codigoRecuperacao.trim() }) }, TEMPO_LONGO_MS);
+        setCodigoVerificado(true);
+        return;
+      }
       const resultado = await conferirCodigoLocal(emailRecuperacao.trim().toLowerCase(), codigoRecuperacao);
       if (!resultado.ok) { Alert.alert('Código incorreto', resultado.mensagem); return; }
       setCodigoVerificado(true);
     } catch (erro) {
       Alert.alert('Não foi possível verificar o código', erro instanceof Error ? erro.message : 'Tente novamente.');
-    }
+    } finally { setVerificandoCodigo(false); }
   }
 
   async function redefinirSenhaLocal() {
@@ -1956,15 +1973,13 @@ function TelaInicial() {
     return (
       <View style={e.raiz}>
         <StatusBar style="light" />
-        {API_CENTRAL_ATIVA && !!usuarioLogado && servidorOnline !== null && (
-          <View
-            pointerEvents="none"
-            accessible
-            accessibilityLabel={`${servidorOnline ? 'Conectado ao banco central' : 'Sem conexão, modo offline'}${sincronizando ? ', sincronizando' : ''}${pendenciasSync > 0 ? `, ${pendenciasSync} alteração(ões) pendente(s)` : ''}`}
-            style={{ position: 'absolute', top: insets.top, left: 0, right: 0, height: 4, zIndex: 10, backgroundColor: servidorOnline ? '#22C55E' : '#F5B301' }}
-          />
-        )}
         {cabecalho}
+        {!!usuarioLogado && (
+          <View accessible accessibilityRole="text" style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', paddingHorizontal: 16, paddingVertical: 5, backgroundColor: cores.azul }}>
+            <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: servidorOnline ? '#86EFAC' : '#D1D5DB', marginRight: 6 }} />
+            <Text style={{ color: '#FFFFFF', fontSize: 11 }}>{!API_CENTRAL_ATIVA ? 'Modo local' : sincronizando ? 'Sincronizando…' : servidorOnline === null ? 'Verificando conexão…' : servidorOnline ? 'Online' : 'Offline'}{pendenciasSync > 0 ? ` · ${pendenciasSync} pendente(s)` : ''}</Text>
+          </View>
+        )}
         {opcoes.rolar === false
           ? <View style={e.corpo}>{corpo}</View>
           : <ScrollView style={opcoes.semPainel ? e.corpoAzul : e.corpo} contentContainerStyle={opcoes.semPadding ? undefined : e.conteudo} keyboardShouldPersistTaps="handled">{corpo}</ScrollView>}
@@ -2254,7 +2269,7 @@ function TelaInicial() {
               <Text style={e.secaoTitulo}>Digite o código</Text>
               <Text style={e.ajuda}>Enviamos um código de 6 dígitos para {emailRecuperacao}. Se não chegar em alguns minutos, confira a caixa de spam.</Text>
               <CampoTexto rotulo="Código de 6 dígitos" style={e.campoCodigo} value={codigoRecuperacao} onChangeText={(v) => setCodigoRecuperacao(v.replace(/\D/g, '').slice(0, 6))} placeholder="000000" keyboardType="number-pad" maxLength={6} textContentType="oneTimeCode" autoComplete="sms-otp" />
-              <Botao texto="Verificar código" aoPressionar={() => void verificarCodigoRecuperacao()} />
+              <Botao texto={verificandoCodigo ? "Verificando…" : "Verificar código"} desabilitado={verificandoCodigo || enviandoCodigo} aoPressionar={() => void verificarCodigoRecuperacao()} />
               <Botao texto={segundosReenvio > 0 ? `Reenviar código em ${segundosReenvio}s` : 'Reenviar código'} tipo="secundario" aoPressionar={() => void solicitarRecuperacaoSenha()} desabilitado={segundosReenvio > 0 || enviandoCodigo} />
               {!trocaSenhaLogado && <Pressable onPress={usarOutroEmailRecuperacao} accessibilityRole="button" style={e.linkCentral}><Text style={e.link}>Usar outro e-mail</Text></Pressable>}
             </>
@@ -2452,10 +2467,11 @@ function TelaInicial() {
         )}
       />,
       <>
-        <View style={e.chips}>
+        <View style={e.segmentosContratos}>
           {(['Todos', 'Próprios', 'Locados'] as const).map((filtro) => (
-            <Pressable key={filtro} onPress={() => setFiltroEquipamentos(filtro)} accessibilityRole="button" accessibilityState={{ selected: filtroEquipamentos === filtro }} style={[e.chip, filtroEquipamentos === filtro && e.chipAtivo]}>
-              <Text style={[e.chipTexto, filtroEquipamentos === filtro && e.chipTextoAtivo]}>{filtro} ({contagem(filtro)})</Text>
+            <Pressable key={filtro} onPress={() => setFiltroEquipamentos(filtro)} accessibilityRole="button" accessibilityState={{ selected: filtroEquipamentos === filtro }} style={({ pressed }) => [e.segmentoContrato, filtroEquipamentos === filtro && e.segmentoContratoAtivo, pressed && e.pressionado]}>
+              <Text style={e.segmentoContratoNumero}>{contagem(filtro)}</Text>
+              <Text style={e.segmentoContratoRotulo}>{filtro}</Text>
             </Pressable>
           ))}
         </View>
@@ -2484,14 +2500,17 @@ function TelaInicial() {
         ) : equipamentosFiltrados.map((item) => {
           const setor = buscarResponsavel(item)?.setor || item.localizacao;
           return (
-            <Pressable key={item.id} onPress={() => abrirEquipamento(item)} accessibilityRole="button" accessibilityLabel={`Abrir detalhes de ${item.hostname}`} style={({ pressed }) => [e.itemLista, pressed && e.pressionado]}>
+            <Pressable key={item.id} onPress={() => abrirEquipamento(item)} accessibilityRole="button" accessibilityLabel={`Abrir detalhes de ${item.hostname}`} style={({ pressed }) => [e.cartaoContratoItem, pressed && e.cartaoContratoItemPress]}>
+              <View style={[e.acentoContrato, { backgroundColor: item.status === "manutencao" ? cores.laranjaTexto : item.status === "baixado" ? cores.vermelhoTexto : cores.azul }]} />
+              <View style={e.corpoContratoItem}>
               <View style={e.iconeQuadro}><Icone nome="monitor" tamanho={20} /></View>
-              <View style={e.itemDados}>
-                <Text style={e.linhaTitulo} numberOfLines={1}>{item.hostname}</Text>
-                <Text style={e.linhaSub} numberOfLines={1}>{setor ? `${setor} • ` : ''}{item.responsavel || 'Sem responsável'}</Text>
+              <View style={e.contratoDados}>
+                <Text style={e.contratoFornecedor} numberOfLines={1}>{item.hostname}</Text>
+                <Text style={e.contratoNumero} numberOfLines={1}>{setor ? `${setor} • ` : ''}{item.responsavel || 'Sem responsável'}</Text>
               </View>
               <Pilula texto={item.tipo === 'Locado' ? 'Locado' : 'Próprio'} tom={item.tipo === 'Locado' ? 'azul' : 'verde'} />
               <View style={{ marginLeft: 6 }}><Icone nome="direita" cor={cores.secundario} tamanho={18} /></View>
+              </View>
             </Pressable>
           );
         })}

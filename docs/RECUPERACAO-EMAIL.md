@@ -22,3 +22,15 @@ EXPO_PUBLIC_EMAILJS_PUBLIC_KEY=xxxxxxxx
 6. Reinicie com `npx expo start -c`.
 
 A chave pública do EmailJS fica dentro do app, o que é aceitável para demonstração. Em produção, use o modo central.
+
+## EmailJS no Render (modo central)
+No painel do serviço existente, abra Environment e adicione:
+- `EMAIL_PROVIDER=emailjs`
+- `EMAILJS_SERVICE_ID`: ID do serviço Gmail.
+- `EMAILJS_TEMPLATE_ID`: ID do template de recuperação.
+- `EMAILJS_PUBLIC_KEY`: chave pública da conta.
+- `EMAILJS_PRIVATE_KEY`: chave privada da conta, somente no servidor.
+
+Habilite chamadas de aplicações não navegador nas configurações de segurança do EmailJS. O template deve usar `{{to_email}}` no destinatário e `{{codigo}}` no corpo. Não coloque a chave privada no Expo ou Git. Preserve DATABASE_URL, JWT_SECRET e PG_SSL. Faça deploy do backend atualizado antes de gerar o APK: a nova rota `/api/auth/verify-reset-code` é necessária. O modo Resend continua disponível; o remetente de teste do Resend não entrega para destinatários arbitrários. Com EmailJS, apenas o código é enviado, sem o aviso separado de senha alterada. O envio exige internet, inclusive no modo local.
+
+Teste: solicite código para uma conta cadastrada, confira a caixa de entrada/spam, tente código incorreto, valide o correto, redefina a senha e entre novamente. Confirme que o código não pode ser reutilizado e que a senha anterior não funciona neste aparelho. Não publique credenciais nos logs.
