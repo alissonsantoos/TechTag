@@ -40,7 +40,9 @@
           "photosPermission": "O TechTag precisa acessar suas fotos para definir a imagem do perfil."
         }
       ],
-      "@react-native-community/datetimepicker"
+      "@react-native-community/datetimepicker",
+      "expo-sharing",
+      "expo-status-bar"
     ],
     "experiments": {
       "typedRoutes": true,

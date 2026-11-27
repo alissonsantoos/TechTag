@@ -119,7 +119,7 @@ export function abrirBancoUmaVez(): Promise<SQLite.SQLiteDatabase> {
         // Adiciona colunas ausentes em bancos de versões anteriores. Não remove nem recria tabelas.
         const colunasPorTabela: Record<string, Array<[string, string]>> = {
           cache_offline: [['chave', 'TEXT'], ['valor', "TEXT NOT NULL DEFAULT ''"], ['atualizado_em', "TEXT NOT NULL DEFAULT ''"]],
-          fila_sincronizacao: [['metodo', "TEXT NOT NULL DEFAULT ''"], ['caminho', "TEXT NOT NULL DEFAULT ''"], ['corpo', "TEXT NOT NULL DEFAULT ''"], ['criado_em', "TEXT NOT NULL DEFAULT ''"], ['tentativas', 'INTEGER NOT NULL DEFAULT 0'], ['ultimo_erro', "TEXT DEFAULT ''"]],
+          fila_sincronizacao: [['instituicao_id', "TEXT NOT NULL DEFAULT ''"], ['metodo', "TEXT NOT NULL DEFAULT ''"], ['caminho', "TEXT NOT NULL DEFAULT ''"], ['corpo', "TEXT NOT NULL DEFAULT ''"], ['criado_em', "TEXT NOT NULL DEFAULT ''"], ['tentativas', 'INTEGER NOT NULL DEFAULT 0'], ['ultimo_erro', "TEXT DEFAULT ''"]],
           autenticacao_offline: [['salt', "TEXT NOT NULL DEFAULT ''"], ['senha_hash', "TEXT NOT NULL DEFAULT ''"], ['sessao', "TEXT NOT NULL DEFAULT ''"], ['atualizado_em', "TEXT NOT NULL DEFAULT ''"]],
           instituicoes: [['nome', "TEXT NOT NULL DEFAULT ''"], ['tipo', "TEXT NOT NULL DEFAULT 'individual'"], ['limite', 'INTEGER NOT NULL DEFAULT 1'], ['codigo_convite', 'TEXT'], ['criado_em', "TEXT NOT NULL DEFAULT ''"]],
           usuarios: [['nome', "TEXT NOT NULL DEFAULT ''"], ['email', "TEXT NOT NULL DEFAULT ''"], ['salt', "TEXT NOT NULL DEFAULT ''"], ['senha_hash', "TEXT NOT NULL DEFAULT ''"], ['criado_em', "TEXT NOT NULL DEFAULT ''"], ['instituicao_id', 'TEXT'], ['papel', "TEXT NOT NULL DEFAULT 'admin'"], ['recuperacao_salt', "TEXT NOT NULL DEFAULT ''"], ['recuperacao_hash', "TEXT NOT NULL DEFAULT ''"], ['recuperacao_expira', 'INTEGER NOT NULL DEFAULT 0'], ['recuperacao_tentativas', 'INTEGER NOT NULL DEFAULT 0']],
@@ -171,6 +171,7 @@ export function abrirBancoUmaVez(): Promise<SQLite.SQLiteDatabase> {
 
         // Índices são criados somente depois de garantir as colunas necessárias.
         await db.execAsync(`
+          CREATE INDEX IF NOT EXISTS idx_fila_instituicao ON fila_sincronizacao(instituicao_id);
           CREATE INDEX IF NOT EXISTS idx_equipamentos_instituicao ON equipamentos(instituicao_id);
           CREATE INDEX IF NOT EXISTS idx_historico_instituicao ON historico(instituicao_id);
           CREATE INDEX IF NOT EXISTS idx_usuarios_instituicao ON usuarios(instituicao_id);

@@ -16,6 +16,10 @@ export class ErroConexao extends Error {
   }
 }
 
+export class ErroApi extends Error {
+  constructor(public readonly status: number, mensagem: string) { super(mensagem); this.name = 'ErroApi'; }
+}
+
 export function ehErroDeConexao(erro: unknown): boolean {
   return erro instanceof ErroConexao || (erro instanceof Error && erro.message.includes('Não foi possível conectar'));
 }
@@ -49,7 +53,7 @@ export async function requisicaoApi<T>(caminho: string, opcoes: RequestInit = {}
   const resposta = await buscarComTempo(`${API_URL}${caminho.startsWith('/') ? caminho : `/${caminho}`}`, { ...opcoes, headers }, tempoMs);
   if (resposta.status === 204) return undefined as T;
   const dados = await resposta.json().catch(() => ({}));
-  if (!resposta.ok) throw new Error(typeof dados?.erro === 'string' ? dados.erro : `Falha na API (${resposta.status}).`);
+  if (!resposta.ok) throw new ErroApi(resposta.status, typeof dados?.erro === 'string' ? dados.erro : `Falha na API (${resposta.status}).`);
   return dados as T;
 }
 

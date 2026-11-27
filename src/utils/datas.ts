@@ -18,6 +18,7 @@ export function dataTelaParaApi(valor: string): string | null {
 export function dataHoraParaTela(valor: unknown): string {
   const texto = String(valor ?? '');
   if (!texto) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(texto)) return dataApiParaTela(texto);
   const data = new Date(texto);
   if (Number.isNaN(data.getTime())) return dataApiParaTela(texto);
   const d = String(data.getDate()).padStart(2, '0');

@@ -9,7 +9,7 @@ import * as Sharing from 'expo-sharing';
 import type * as SQLite from 'expo-sqlite';
 import Preferencias from 'expo-sqlite/kv-store';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -20,6 +20,7 @@ import {
   Modal,
   Pressable,
   ScrollView,
+  RefreshControl,
   Share,
   Switch,
   Text,
@@ -35,7 +36,7 @@ import {
   CampoData, LinhaInfo, Pilula, Radio, RequisitosSenha, Rotulo, Seletor, dataParaTexto, somarMeses, type ItemBarra, type TomPilula,
 } from '../components/ui';
 import { abrirBancoUmaVez } from '../database/banco';
-import { TEMPO_LONGO_MS, configurarToken, ehErroDeConexao, obterUrlApi, requisicaoApi, servidorAtivo } from '../services/api';
+import { ErroApi, TEMPO_LONGO_MS, configurarToken, ehErroDeConexao, obterUrlApi, requisicaoApi, servidorAtivo } from '../services/api';
 import { ProvedorTema, useTema, type ModoTema } from '../styles/TemaContext';
 import { dataApiParaTela, dataHoraCompletaParaTela, dataHoraParaTela, duracaoEntreDatas, dataTelaParaApi, diasAteVencimento, statusPorDias, textoPrazo } from '../utils/datas';
 import { LIMITES, mascararTelefone } from '../utils/limites';
@@ -271,14 +272,19 @@ function TelaInicial() {
   const [mostrarSenha, setMostrarSenha] = useState(false);
   const [menuAberto, setMenuAberto] = useState(false);
   const [exportandoRelatorio, setExportandoRelatorio] = useState(false);
-  const [pendenciasSync, setPendenciasSync] = useState(0);
   const [servidorOnline, setServidorOnline] = useState<boolean | null>(null);
+  const [atualizando, setAtualizando] = useState(false);
+  const atualizacaoEmCurso = useRef(false);
+  const [pendenciasSync, setPendenciasSync] = useState(0);
+  const sincronizacaoEmCurso = useRef(false);
+  const versaoLocal = useRef(0);
+  const sessaoAtiva = useRef('');
   const [entrando, setEntrando] = useState(false);
   const [dicaPrimeiroAcesso, setDicaPrimeiroAcesso] = useState(false);
   const credenciaisSegundoPlano = useRef<{ email: string; senha: string } | null>(null);
   const reautenticando = useRef(false);
   const reautenticarRef = useRef<() => Promise<void>>(async () => undefined);
-  const [sincronizando, setSincronizando] = useState(false);
+  
   const [emailLogado, setEmailLogado] = useState('');
   const [nomePerfil, setNomePerfil] = useState('');
   const [emailPerfil, setEmailPerfil] = useState('');
@@ -343,7 +349,11 @@ function TelaInicial() {
   }, [segundosReenvio]);
 
   const [nomeUsuario, setNomeUsuario] = useState('');
-  const [emailUsuario, setEmailUsuario] = useState('');
+  const [emailUsuario, setEmailUsuario] = useState(() => Preferencias.getItemSync('login_email') || '');
+  const [lembrarEmail, setLembrarEmail] = useState(() => !!Preferencias.getItemSync('login_email'));
+  function lembrarAcesso(email: string) {
+    try { if (lembrarEmail) Preferencias.setItemSync('login_email', email); else Preferencias.removeItemSync('login_email'); } catch { /* preferência opcional */ }
+  }
   const [senhaUsuario, setSenhaUsuario] = useState('');
   const [usuarioLogado, setUsuarioLogado] = useState<string | null>(null);
 
@@ -366,41 +376,64 @@ function TelaInicial() {
 
   async function enfileirarOperacao(metodo: string, caminho: string, corpo: unknown = {}) {
     if (!banco) throw new Error('Armazenamento offline indisponível.');
-    await banco.runAsync('INSERT INTO fila_sincronizacao (id, metodo, caminho, corpo, criado_em) VALUES (?, ?, ?, ?, ?);', Crypto.randomUUID(), metodo, caminho, JSON.stringify(corpo), new Date().toISOString());
+    if (!instituicaoId) throw new Error('Instituição não identificada.');
+    versaoLocal.current++;
+    await banco.runAsync('INSERT INTO fila_sincronizacao (id, metodo, caminho, corpo, criado_em, instituicao_id) VALUES (?, ?, ?, ?, ?, ?);', Crypto.randomUUID(), metodo, caminho, JSON.stringify(corpo), new Date().toISOString(), instituicaoId);
+    setPendenciasSync(n => n + 1);
   }
 
   async function sincronizarFila() {
-    if (!API_CENTRAL_ATIVA || !banco || !usuarioLogado) return;
-    setSincronizando(true);
-    const pendentes = await banco.getAllAsync<{ id: string; metodo: string; caminho: string; corpo: string; tentativas: number }>('SELECT id, metodo, caminho, corpo, tentativas FROM fila_sincronizacao ORDER BY criado_em ASC LIMIT 50;');
-    for (const op of pendentes) {
-      try {
-        await requisicaoApi(op.caminho, { method: op.metodo, ...(op.metodo === 'DELETE' ? {} : { body: op.corpo }) });
-        await banco.runAsync('DELETE FROM fila_sincronizacao WHERE id = ?;', op.id);
-      } catch (e) {
-        await banco.runAsync('UPDATE fila_sincronizacao SET tentativas = tentativas + 1, ultimo_erro = ? WHERE id = ?;', e instanceof Error ? e.message : 'Falha de conexão', op.id);
-        if (ehErroDeConexao(e)) break; // sem conexão: tenta tudo de novo depois; erro da API: segue para as próximas
+    if (!API_CENTRAL_ATIVA || !banco || !usuarioLogado || !instituicaoId || sincronizacaoEmCurso.current || credenciaisSegundoPlano.current) return;
+    const identidade = sessaoAtiva.current;
+    const aindaAtiva = () => identidade === sessaoAtiva.current;
+    sincronizacaoEmCurso.current = true;
+    try {
+      const pendentes = await banco.getAllAsync<{ id: string; metodo: string; caminho: string; corpo: string }>('SELECT id, metodo, caminho, corpo FROM fila_sincronizacao WHERE instituicao_id = ? ORDER BY rowid LIMIT 50;', instituicaoId);
+      if (pendentes.length) {
+        const atual = await requisicaoApi<Pick<SessaoApi, 'usuario' | 'instituicao'>>('/api/auth/me');
+        if (!aindaAtiva() || atual.instituicao.id !== instituicaoId) return;
       }
-    }
-    const restante = await banco.getFirstAsync<{ total: number }>('SELECT COUNT(*) AS total FROM fila_sincronizacao;');
-    setPendenciasSync(restante?.total || 0);
-    if ((restante?.total || 0) === 0) {
-      try {
-        const [remotos, historicoRemoto] = await Promise.all([requisicaoApi<any[]>('/api/equipamentos'), requisicaoApi<Evento[]>('/api/historico')]);
-        await guardarCache(`equipamentos:${instituicaoId}`, remotos);
-        await guardarCache(`historico:${instituicaoId}`, historicoRemoto);
-        setEquipamentos(remotos.map(paraEquipamento));
-        setEventos(historicoRemoto.map((h: any) => ({ ...h, criado_em: String(h.criado_em || '') })));
-      } catch { /* Sem conexão: o cache e a fila local permanecem preservados. */ }
-    }
-    setSincronizando(false);
+      for (const op of pendentes) {
+        if (!aindaAtiva()) return;
+        try {
+          await requisicaoApi(op.caminho, { method: op.metodo, ...(op.metodo === 'DELETE' ? {} : { body: op.corpo }) });
+          await banco.runAsync('DELETE FROM fila_sincronizacao WHERE id = ?;', op.id);
+        } catch (e) {
+          if (op.metodo === 'DELETE' && e instanceof ErroApi && e.status === 404 && e.message === 'Registro não encontrado.') {
+            await banco.runAsync('DELETE FROM fila_sincronizacao WHERE id = ?;', op.id);
+            continue;
+          }
+          await banco.runAsync('UPDATE fila_sincronizacao SET tentativas = tentativas + 1, ultimo_erro = ? WHERE id = ?;', e instanceof Error ? e.message : 'Falha de conexão', op.id);
+          break; // preserva a ordem das operações dependentes
+        }
+      }
+      if (!aindaAtiva()) return;
+      const restante = await contarPendencias();
+      if (!aindaAtiva()) return;
+      setPendenciasSync(restante);
+      // Não sobrescreve alterações locais ainda não confirmadas.
+      if (restante === 0) await carregarDadosInstituicaoInterno(instituicaoId, true);
+    } catch (erro) { console.warn('Sincronização:', erro instanceof Error ? erro.message : 'Falha'); }
+    finally { sincronizacaoEmCurso.current = false; }
   }
 
   async function contarPendencias() {
     if (!banco) return 0;
-    const row = await banco.getFirstAsync<{ total: number }>('SELECT COUNT(*) AS total FROM fila_sincronizacao;');
+    const row = await banco.getFirstAsync<{ total: number }>("SELECT COUNT(*) AS total FROM fila_sincronizacao WHERE instituicao_id = ?;", instituicaoId);
     return row?.total || 0;
   }
+
+  async function mostrarPendencias() {
+    if (!banco) return;
+    const linhas = await banco.getAllAsync<{ metodo: string; caminho: string; ultimo_erro: string; instituicao_id: string }>("SELECT metodo,caminho,ultimo_erro,instituicao_id FROM fila_sincronizacao WHERE instituicao_id = ? OR instituicao_id = '' ORDER BY CASE WHEN instituicao_id = '' THEN 1 ELSE 0 END, rowid LIMIT 10;", instituicaoId);
+    Alert.alert('Sincronização', linhas.length ? linhas.map(l => l.instituicao_id ? `${l.metodo} ${l.caminho}: ${l.ultimo_erro || 'Aguardando envio'}` : `Operação antiga isolada: ${l.metodo} ${l.caminho} — ${l.ultimo_erro || 'Sem erro registrado'} (instituição não identificada)`).join('\n\n') : 'Nenhuma operação pendente.', [{ text: 'Fechar' }, { text: 'Tentar sincronizar', onPress: () => void sincronizarFila() }, ...(linhas.some(l => !l.instituicao_id) ? [{ text: 'Revisar antigas', onPress: () => void revisarPendenciasAntigas() }] : [])]);
+  }
+
+  async function revisarPendenciasAntigas() {
+    Alert.alert('Operações antigas isoladas', 'Essas operações não têm instituição identificada. Foram preservadas para revisão e não impedem a sincronização das operações atuais. Não serão atribuídas automaticamente a nenhuma conta.');
+  }
+
+  useEffect(() => { if (API_CENTRAL_ATIVA) void servidorAtivo(TEMPO_LONGO_MS).then(setServidorOnline); }, []);
 
   useEffect(() => {
     let ativo = true;
@@ -428,13 +461,13 @@ function TelaInicial() {
 
   useEffect(() => {
     if (!API_CENTRAL_ATIVA || !banco || !usuarioLogado) return;
-    void contarPendencias().then(setPendenciasSync);
+    void contarPendencias().then(setPendenciasSync).catch(console.warn);
     const timer = setInterval(() => {
       void servidorAtivo().then(setServidorOnline);
       if (credenciaisSegundoPlano.current) void reautenticarRef.current();
       void sincronizarFila();
     }, 12000);
-    void servidorAtivo(TEMPO_LONGO_MS).then(setServidorOnline); // acorda a API gratuita assim que o app abre
+
     void sincronizarFila();
     return () => clearInterval(timer);
   }, [banco, usuarioLogado, instituicaoId]);
@@ -482,11 +515,14 @@ function TelaInicial() {
       await carregarDadosInstituicaoInterno(idInstituicao);
     } catch (erro) {
       console.error('Erro ao ler dados locais:', erro);
-      Alert.alert('Não foi possível ler os dados do dispositivo', `${erro instanceof Error ? erro.message : String(erro)}\n\nFeche totalmente o aplicativo e abra de novo. Se persistir, limpe os dados do app (ou desinstale) para recriar o banco local.`);
+      Alert.alert('Não foi possível ler os dados do dispositivo', `${erro instanceof Error ? erro.message : String(erro)}\n\nFeche totalmente o aplicativo e abra de novo. Se persistir, procure suporte. Não limpe os dados enquanto houver operações pendentes.`);
     }
   }
 
   async function carregarDadosInstituicaoInterno(idInstituicao: string, usarRede = true) {
+    const versao = versaoLocal.current;
+    const identidade = sessaoAtiva.current;
+    const aindaValido = () => versao === versaoLocal.current && identidade === sessaoAtiva.current;
     if (API_CENTRAL_ATIVA) {
       let registros: any[]; let historico: Evento[]; let contratosRemotos: Contrato[]; let responsaveisRemotos: Responsavel[];
       let sessao: Pick<SessaoApi, 'usuario' | 'instituicao'>;
@@ -497,6 +533,9 @@ function TelaInicial() {
           requisicaoApi<Contrato[]>('/api/contratos'), requisicaoApi<Responsavel[]>('/api/responsaveis'),
           requisicaoApi<Pick<SessaoApi, 'usuario' | 'instituicao'>>('/api/auth/me'),
         ]);
+        if (!aindaValido()) return;
+        const pendentes = await banco?.getFirstAsync<{ total: number }>("SELECT COUNT(*) AS total FROM fila_sincronizacao WHERE instituicao_id = ?;", idInstituicao);
+        if (!aindaValido() || sessao.instituicao.id !== idInstituicao || pendentes?.total) return;
         await guardarCache(`equipamentos:${idInstituicao}`, registros);
         await guardarCache(`historico:${idInstituicao}`, historico);
         await guardarCache(`contratos:${idInstituicao}`, contratosRemotos);
@@ -516,10 +555,13 @@ function TelaInicial() {
       if (usarRede && sessao.instituicao.tipo === 'profissional') {
         try { membros = await requisicaoApi<MembroEquipe[]>('/api/equipe'); } catch { membros = []; }
       }
+      if (!aindaValido()) return;
       setEquipamentos(registros.map(paraEquipamento));
       setEventos(historico.map((h: any) => ({ ...h, criado_em: String(h.criado_em || '') })));
       setContratos(contratosRemotos || []);
       setResponsaveis(responsaveisRemotos || []);
+      if (!usarRede) return;
+      sessaoAtiva.current = `${sessao.usuario.email}:${sessao.instituicao.id}`;
       setInstituicaoId(sessao.instituicao.id);
       setNomeInstituicaoAtual(sessao.instituicao.nome);
       setTipoInstituicaoAtual(sessao.instituicao.tipo);
@@ -631,9 +673,9 @@ function TelaInicial() {
         const saltOffline = await gerarSalt();
         const hashOffline = await calcularHash(saltOffline, senhaUsuario);
         await banco?.runAsync('INSERT INTO autenticacao_offline (email, salt, senha_hash, sessao, atualizado_em) VALUES (?, ?, ?, ?, ?) ON CONFLICT(email) DO UPDATE SET salt=excluded.salt, senha_hash=excluded.senha_hash, sessao=excluded.sessao, atualizado_em=excluded.atualizado_em;', sessao.usuario.email, saltOffline, hashOffline, JSON.stringify(sessao), new Date().toISOString());
-        setUsuarioLogado(sessao.usuario.nome); setEmailLogado(sessao.usuario.email); setNomePerfil(sessao.usuario.nome); setEmailPerfil(sessao.usuario.email);
-        setPapelUsuario(sessao.usuario.papel); setInstituicaoId(sessao.instituicao.id); setNomeInstituicaoAtual(sessao.instituicao.nome); setTipoInstituicaoAtual(sessao.instituicao.tipo); setCodigoConviteAtual(sessao.instituicao.codigo_convite || '');
-        await carregarDadosInstituicao(sessao.instituicao.id);
+        aplicarSessaoLocal(sessao);
+        try { await carregarDadosInstituicaoInterno(sessao.instituicao.id, false); } catch { /* cache ainda não preparado */ }
+        void carregarDadosInstituicao(sessao.instituicao.id);
         setNomeUsuario(''); setEmailUsuario(''); setSenhaUsuario(''); setNomeInstituicaoCadastro(''); setCodigoConviteCadastro(''); navegarPara('inicio');
         Alert.alert('Cadastro concluído', sessao.instituicao.codigo_convite ? `Instituição ${sessao.instituicao.nome} criada e salva no banco central.\nCódigo de convite: ${sessao.instituicao.codigo_convite}` : `Conta criada para ${sessao.instituicao.nome} e salva no banco central.`);
       } catch (erro) { Alert.alert('Não foi possível cadastrar', erro instanceof Error ? erro.message : 'Verifique os dados e tente novamente.'); }
@@ -697,6 +739,7 @@ function TelaInicial() {
   }
 
   function aplicarSessaoLocal(sessao: SessaoApi) {
+    sessaoAtiva.current = `${sessao.usuario.email}:${sessao.instituicao.id}`;
     configurarToken(sessao.token);
     setUsuarioLogado(sessao.usuario.nome); setEmailLogado(sessao.usuario.email); setNomePerfil(sessao.usuario.nome); setEmailPerfil(sessao.usuario.email);
     setPapelUsuario(sessao.usuario.papel); setInstituicaoId(sessao.instituicao.id); setNomeInstituicaoAtual(sessao.instituicao.nome);
@@ -718,18 +761,16 @@ function TelaInicial() {
     try {
       const sessao = await requisicaoApi<SessaoApi>('/api/auth/login', { method: 'POST', body: JSON.stringify(credencial) }, TEMPO_LONGO_MS);
       if (credenciaisSegundoPlano.current !== credencial) return;
-      configurarToken(sessao.token);
       await guardarCache(`sessao:${sessao.instituicao.id}`, sessao);
       await salvarCredencialOffline(sessao, credencial.senha);
       if (credenciaisSegundoPlano.current !== credencial) return;
       credenciaisSegundoPlano.current = null;
       aplicarSessaoLocal(sessao);
-      setServidorOnline(true);
+
       // Só atualiza a tela com os dados do servidor se não houver alterações offline esperando envio (para não sobrescrevê-las).
-      if ((await contarPendencias()) === 0) await carregarDadosInstituicao(sessao.instituicao.id);
-      void sincronizarFila();
+      // O próximo ciclo usa a instituição e a sessão atualizadas.
     } catch (erro) {
-      if (credenciaisSegundoPlano.current !== credencial || ehErroDeConexao(erro)) return;
+      if (credenciaisSegundoPlano.current !== credencial || !(erro instanceof ErroApi) || ![401, 403].includes(erro.status)) return;
       credenciaisSegundoPlano.current = null;
       await banco.runAsync('DELETE FROM autenticacao_offline WHERE email = ? COLLATE NOCASE;', credencial.email);
       Alert.alert('Entre novamente', `${erro instanceof Error ? erro.message : 'O servidor não reconheceu esta conta.'}\n\nSua sessão neste aparelho foi encerrada. Se a conta foi criada só neste aparelho (modo local), ela não existe no banco central.`);
@@ -761,10 +802,10 @@ function TelaInicial() {
         const local = await banco.getFirstAsync<{ salt: string; senha_hash: string; sessao: string }>('SELECT salt, senha_hash, sessao FROM autenticacao_offline WHERE email = ? COLLATE NOCASE;', email);
         if (local && (await calcularHash(local.salt, senhaUsuario)) === local.senha_hash) {
           const sessaoSalva = JSON.parse(local.sessao) as SessaoApi;
+          credenciaisSegundoPlano.current = { email, senha: senhaUsuario };
           aplicarSessaoLocal(sessaoSalva);
           try { await carregarDadosInstituicaoInterno(sessaoSalva.instituicao.id, false); } catch { /* ainda sem cache: os dados chegam na sincronização */ }
-          credenciaisSegundoPlano.current = { email, senha: senhaUsuario };
-          setEmailUsuario(''); setSenhaUsuario(''); navegarPara('inicio');
+          lembrarAcesso(email); setEmailUsuario(''); setSenhaUsuario(''); navegarPara('inicio');
           void reautenticarRef.current();
           return;
         }
@@ -775,9 +816,9 @@ function TelaInicial() {
         await guardarCache(`sessao:${sessao.instituicao.id}`, sessao);
         await salvarCredencialOffline(sessao, senhaUsuario);
         aplicarSessaoLocal(sessao);
-        await carregarDadosInstituicao(sessao.instituicao.id);
-        setServidorOnline(true);
-        setEmailUsuario(''); setSenhaUsuario(''); navegarPara('inicio');
+        void carregarDadosInstituicao(sessao.instituicao.id);
+  
+        lembrarAcesso(email); setEmailUsuario(''); setSenhaUsuario(''); navegarPara('inicio');
       } catch (erro) {
         const mensagem = erro instanceof Error ? erro.message : 'E-mail ou senha inválidos.';
         Alert.alert('Login não realizado', ehErroDeConexao(erro)
@@ -834,6 +875,7 @@ function TelaInicial() {
       setEmailLogado(usuario.email);
       setNomePerfil(usuario.nome);
       setEmailPerfil(usuario.email);
+      lembrarAcesso(email);
       setEmailUsuario('');
       setSenhaUsuario('');
       navegarPara('inicio');
@@ -848,6 +890,7 @@ function TelaInicial() {
   }
 
   function sairUsuario() {
+    sessaoAtiva.current = '';
     credenciaisSegundoPlano.current = null;
     configurarToken(null);
     setUsuarioLogado(null);
@@ -858,7 +901,8 @@ function TelaInicial() {
     setInstituicaoId(''); setNomeInstituicaoAtual(''); setMembrosEquipe([]); setPapelUsuario('admin');
     setEquipamentos([]); setEventos([]); setContratos([]); setResponsaveis([]); setEquipamentoSelecionado(null);
     setMenuAberto(false);
-    setEmailUsuario('');
+    setPendenciasSync(0);
+    setEmailUsuario(Preferencias.getItemSync('login_email') || '');
     setSenhaUsuario('');
     navegarPara('login');
   }
@@ -1151,14 +1195,12 @@ function TelaInicial() {
       return;
     }
     const id = contratoEditandoId || Crypto.randomUUID();
-    let idFinal = id;
+    const idFinal = id;
     const dados = { fornecedor, numero, data_inicio: inicio, data_vencimento: vencimentoContrato, observacoes: contratoObservacoes.trim() };
     try {
       if (API_CENTRAL_ATIVA) {
-        const salvo = await requisicaoApi<Contrato>(contratoEditandoId ? `/api/contratos/${id}` : '/api/contratos', {
-          method: contratoEditandoId ? 'PATCH' : 'POST', body: JSON.stringify(dados),
-        });
-        idFinal = String(salvo.id);
+        const salvo: Contrato = { id, ...dados };
+        await enfileirarOperacao(contratoEditandoId ? 'PATCH' : 'POST', contratoEditandoId ? `/api/contratos/${id}` : '/api/contratos', { id, ...dados });
         setContratos((atual) => contratoEditandoId ? atual.map((c) => c.id === id ? salvo : c) : [salvo, ...atual]);
       } else if (contratoEditandoId) {
         await banco.runAsync('UPDATE contratos SET fornecedor=?, numero=?, data_inicio=?, data_vencimento=?, observacoes=? WHERE id=? AND instituicao_id=?;', fornecedor, numero, inicio, vencimentoContrato, contratoObservacoes.trim(), id, instituicaoId);
@@ -1187,7 +1229,11 @@ function TelaInicial() {
       {
         text: 'Excluir', style: 'destructive', onPress: async () => {
           try {
-            if (API_CENTRAL_ATIVA) await requisicaoApi(`/api/contratos/${item.id}`, { method: 'DELETE' });
+            if (API_CENTRAL_ATIVA) {
+              if (equipamentos.some(eq => eq.contratoId === item.id)) { Alert.alert('Contrato vinculado', 'Desvincule os equipamentos antes de excluir o contrato.'); return; }
+              await enfileirarOperacao('DELETE', `/api/contratos/${item.id}`);
+              await atualizarCacheLista(`contratos:${instituicaoId}`, atual => atual.filter(c => c.id !== item.id));
+            }
             else await banco?.runAsync('DELETE FROM contratos WHERE id=? AND instituicao_id=?;', item.id, instituicaoId);
             setContratos((atual) => atual.filter((c) => c.id !== item.id));
             limparFormularioContrato();
@@ -1237,6 +1283,7 @@ function TelaInicial() {
 
   async function confirmarEntradaEquipe(codigo: string) {
     if (entrandoEquipe || !banco) return;
+    if (API_CENTRAL_ATIVA && (await contarPendencias()) > 0) { Alert.alert('Sincronização pendente', 'Conclua a sincronização antes de trocar de instituição.'); return; }
     setEntrandoEquipe(true);
     try {
       let idNovaInstituicao = '';
@@ -1277,6 +1324,7 @@ function TelaInicial() {
       {
         text: 'Sair', style: 'destructive', onPress: async () => {
           try {
+            if (API_CENTRAL_ATIVA && (await contarPendencias()) > 0) { Alert.alert('Sincronização pendente', 'Conclua a sincronização antes de sair da equipe.'); return; }
             if (API_CENTRAL_ATIVA) await requisicaoApi('/api/equipe/sair', { method: 'POST' });
             else await banco!.runAsync("UPDATE usuarios SET instituicao_id = NULL, papel = 'admin' WHERE email = ?;", emailLogado);
             sairUsuario();
@@ -1321,39 +1369,20 @@ function TelaInicial() {
 
   async function obterDadosRelatorios() {
     if (!instituicaoId) throw new Error('Entre em uma conta para gerar relatórios.');
-    let ativos: any[], contratos: any[], responsaveis: any[], historico: any[];
-    if (API_CENTRAL_ATIVA) {
-      try {
-        [ativos, contratos, responsaveis, historico] = await Promise.all([
-          requisicaoApi<any[]>('/api/equipamentos'), requisicaoApi<any[]>('/api/contratos'),
-          requisicaoApi<any[]>('/api/responsaveis'), requisicaoApi<any[]>('/api/historico'),
-        ]);
-        await Promise.all([guardarCache(`equipamentos:${instituicaoId}`, ativos), guardarCache(`contratos:${instituicaoId}`, contratos), guardarCache(`responsaveis:${instituicaoId}`, responsaveis), guardarCache(`historico:${instituicaoId}`, historico)]);
-      } catch {
-        ativos = (await lerCache<any[]>(`equipamentos:${instituicaoId}`)) || [];
-        contratos = (await lerCache<any[]>(`contratos:${instituicaoId}`)) || [];
-        responsaveis = (await lerCache<any[]>(`responsaveis:${instituicaoId}`)) || [];
-        historico = (await lerCache<any[]>(`historico:${instituicaoId}`)) || [];
-      }
-    } else {
-      if (!banco) throw new Error('O banco local ainda está carregando.');
-      [ativos, contratos, responsaveis, historico] = await Promise.all([
-        banco!.getAllAsync<any>('SELECT hostname, patrimonio, marca, modelo, serie, numero_serie_desktop, tipo, status, responsavel, vencimento, monitores FROM equipamentos WHERE instituicao_id = ? ORDER BY hostname COLLATE NOCASE;', instituicaoId),
-        banco!.getAllAsync<any>('SELECT fornecedor, numero, data_inicio, data_vencimento, observacoes FROM contratos WHERE instituicao_id = ? ORDER BY data_vencimento;', instituicaoId),
-        banco!.getAllAsync<any>('SELECT nome, email, telefone, setor, unidade FROM responsaveis WHERE instituicao_id = ? ORDER BY nome COLLATE NOCASE;', instituicaoId),
-        banco!.getAllAsync<any>('SELECT hostname, tipo, titulo, descricao, autor, criado_em FROM historico WHERE instituicao_id = ? ORDER BY criado_em DESC;', instituicaoId),
-      ]);
-    }
-    const statusLabel = (status: string) => status === 'manutencao' ? 'Em manutenção' : status === 'estoque' ? 'Em estoque' : 'Em uso';
+    // Exporta o mesmo inventário exibido na tela, incluindo alterações locais pendentes.
+    // Não consulta nem sobrescreve o cache durante a exportação.
+    const ativos = equipamentos.map(eq => ({ id: eq.id, ...paraLinhaApi(eq) }));
+    const historico = eventos.slice();
+    const statusLabel = (status: string) => status === 'baixado' ? 'Baixado' : status === 'manutencao' ? 'Em manutenção' : status === 'estoque' ? 'Em estoque' : status === 'em_uso' ? 'Em uso' : 'Não informado';
     const equipamentosPlanilha: LinhaRelatorio[] = ativos.map((a: any) => ({
       'Hostname': a.hostname || '', 'Patrimônio': a.patrimonio || '', 'Marca': a.marca || '', 'Modelo': a.modelo || '',
-      'Número de série': a.serie || a.numero_serie_desktop || '', 'Tipo': a.tipo === 'Locado' ? 'Locado' : 'Próprio',
-      'Status': statusLabel(a.status || 'em_uso'), 'Responsável': a.responsavel || '', 'Vencimento': a.vencimento || '',
+      'Número de série': a.serie || a.numero_serie_desktop || '', 'Tipo de equipamento': a.tipo_equipamento || '', 'Propriedade': a.tipo === 'Locado' ? 'Locado' : 'Próprio',
+      'Status': statusLabel(a.status || 'em_uso'), 'Responsável': a.responsavel || '', 'Vencimento': dataApiParaTela(a.vencimento), 'Localização': a.localizacao || '', 'Locadora': a.empresa_locadora || '', 'Contrato': contratos.find(c => c.id === a.contrato_id)?.numero || '',
       'Monitores': (() => { if (Array.isArray(a.monitores)) return a.monitores.filter(Boolean).join(' | '); try { const m = JSON.parse(a.monitores || '[]'); return Array.isArray(m) ? m.filter(Boolean).join(' | ') : ''; } catch { return String(a.monitores || ''); } })(),
     }));
-    const contratosPlanilha: LinhaRelatorio[] = contratos.map((c: any) => ({ 'Fornecedor': c.fornecedor || '', 'Número do contrato': c.numero || '', 'Data de início': c.data_inicio || '', 'Data de vencimento': c.data_vencimento || '', 'Observações': c.observacoes || '' }));
+    const contratosPlanilha: LinhaRelatorio[] = contratos.map((c: any) => ({ 'Fornecedor': c.fornecedor || '', 'Número do contrato': c.numero || '', 'Data de início': dataApiParaTela(c.data_inicio), 'Data de vencimento': dataApiParaTela(c.data_vencimento), 'Observações': c.observacoes || '' }));
     const responsaveisPlanilha: LinhaRelatorio[] = responsaveis.map((r: any) => ({ 'Nome': r.nome || '', 'E-mail': r.email || '', 'Telefone': r.telefone || '', 'Setor': r.setor || '', 'Unidade': r.unidade || '' }));
-    const historicoPlanilha: LinhaRelatorio[] = historico.map((h: any) => ({ 'Data': h.criado_em || '', 'Equipamento': h.hostname || '', 'Tipo de evento': h.tipo || '', 'Título': h.titulo || '', 'Descrição': h.descricao || '', 'Autor': h.autor || '' }));
+    const historicoPlanilha: LinhaRelatorio[] = historico.map((h: any) => ({ 'Data': dataHoraCompletaParaTela(h.criado_em), 'Equipamento': h.hostname || '', 'Tipo de evento': h.tipo || '', 'Título': h.titulo || '', 'Descrição': h.descricao || '', 'Autor': h.autor || '' }));
     const resumo: LinhaRelatorio[] = [
       { 'Indicador': 'Total de equipamentos', 'Quantidade': ativos.length },
       { 'Indicador': 'Equipamentos próprios', 'Quantidade': ativos.filter((a: any) => a.tipo === 'Proprio').length },
@@ -1361,6 +1390,7 @@ function TelaInicial() {
       { 'Indicador': 'Em uso', 'Quantidade': ativos.filter((a: any) => (a.status || 'em_uso') === 'em_uso').length },
       { 'Indicador': 'Em estoque', 'Quantidade': ativos.filter((a: any) => a.status === 'estoque').length },
       { 'Indicador': 'Em manutenção', 'Quantidade': ativos.filter((a: any) => a.status === 'manutencao').length },
+      { 'Indicador': 'Baixados', 'Quantidade': ativos.filter(a => a.status === 'baixado').length },
       { 'Indicador': 'Sem responsável', 'Quantidade': ativos.filter((a: any) => !String(a.responsavel || '').trim()).length },
       { 'Indicador': 'Contratos cadastrados', 'Quantidade': contratos.length },
       { 'Indicador': 'Responsáveis cadastrados', 'Quantidade': responsaveis.length },
@@ -1373,7 +1403,8 @@ function TelaInicial() {
     if (!linhas.length) return '\uFEFFNenhum registro encontrado\r\n';
     const colunas = Object.keys(linhas[0]);
     const valorCsv = (valor: unknown) => {
-      const texto = String(valor ?? '').replace(/\r?\n/g, ' ');
+      let texto = String(valor ?? '').replace(/\r?\n/g, ' ');
+      if (typeof valor === 'string' && /^[\s\uFEFF]*[=+@-]/.test(texto)) texto = "'" + texto;
       return `"${texto.replace(/"/g, '""')}"`;
     };
     return '\uFEFF' + [colunas.map(valorCsv).join(';'), ...linhas.map((linha) => colunas.map((coluna) => valorCsv(linha[coluna])).join(';'))].join('\r\n');
@@ -1384,8 +1415,9 @@ function TelaInicial() {
     setExportandoRelatorio(true);
     try {
       const dados = await obterDadosRelatorios();
-      const agora = new Date().toISOString().slice(0, 10);
-      const nomeBase = `TechTag_${relatorio.toLowerCase().replace(/[^a-z0-9]+/gi, '_')}_${agora}`;
+      const agora = dataHoraCompletaParaTela(new Date().toISOString()).replace(/[^0-9]/g, '_');
+      const nomeBase = `TechTag_${(formato === 'xlsx' ? 'completo' : relatorio).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/gi, '_')}_${agora}`;
+      if (!FileSystem.cacheDirectory) throw new Error('Armazenamento temporário indisponível.');
       let uri: string;
       let mimeType: string;
       if (formato === 'xlsx') {
@@ -1458,8 +1490,8 @@ function TelaInicial() {
 
             try {
               if (API_CENTRAL_ATIVA) {
-                try { await requisicaoApi(`/api/equipamentos/${encodeURIComponent(item.id)}`, { method: 'DELETE' }); }
-                catch (erro) { if (!(erro instanceof Error) || !erro.message.includes('Não foi possível conectar')) throw erro; await enfileirarOperacao('DELETE', `/api/equipamentos/${encodeURIComponent(item.id)}`); }
+                await enfileirarOperacao('DELETE', `/api/equipamentos/${encodeURIComponent(item.id)}`);
+                await atualizarCacheLista(`historico:${instituicaoId}`, atual => atual.filter(x => x.equipamento_id !== item.id));
                 const cacheAtual = (await lerCache<any[]>(`equipamentos:${instituicaoId}`)) || [];
                 await guardarCache(`equipamentos:${instituicaoId}`, cacheAtual.filter((x: any) => String(x.id) !== item.id));
               } else {
@@ -1593,15 +1625,10 @@ function TelaInicial() {
     voltarTela();
   }
 
-  /** Executa uma chamada à API; sem internet, guarda na fila e devolve null. */
+  /** Persiste a operação antes de retornar; o ciclo de sincronização envia depois. */
   async function chamarApiComFila<T>(metodo: string, caminho: string, corpo?: unknown): Promise<T | null> {
-    try {
-      return await requisicaoApi<T>(caminho, { method: metodo, ...(corpo !== undefined && metodo !== 'DELETE' ? { body: JSON.stringify(corpo) } : {}) });
-    } catch (erro) {
-      if (!(erro instanceof Error) || !erro.message.includes('Não foi possível conectar')) throw erro;
-      await enfileirarOperacao(metodo, caminho, corpo ?? {});
-      return null;
-    }
+    await enfileirarOperacao(metodo, caminho, corpo ?? {});
+    return null;
   }
 
   async function atualizarCacheLista(chave: string, alterar: (linhas: any[]) => any[]) {
@@ -1961,6 +1988,21 @@ function TelaInicial() {
     if (chave === 'alerta_vencimento') setAlertasVencimento(ativo); else setAlertasSemResponsavel(ativo);
   }
 
+  async function atualizarManual() {
+    if (atualizacaoEmCurso.current || !usuarioLogado || !instituicaoId) return;
+    atualizacaoEmCurso.current = true;
+    setAtualizando(true);
+    try {
+      if (!API_CENTRAL_ATIVA) { await carregarDadosInstituicaoInterno(instituicaoId, false); return; }
+      const online = await servidorAtivo();
+      setServidorOnline(online);
+      if (!online) return; // preserva cache e fila
+      if (credenciaisSegundoPlano.current) await reautenticarRef.current();
+      await sincronizarFila();
+    } catch (erro) { console.warn('Atualização manual:', erro); }
+    finally { atualizacaoEmCurso.current = false; setAtualizando(false); }
+  }
+
   // ---------- molduras comuns ----------
 
   function moldura(cabecalho: React.ReactNode, corpo: React.ReactNode, opcoes: { rodape?: React.ReactNode; rolar?: boolean; semPadding?: boolean; semPainel?: boolean } = {}) {
@@ -1973,16 +2015,12 @@ function TelaInicial() {
     return (
       <View style={e.raiz}>
         <StatusBar style="light" />
-        {cabecalho}
-        {!!usuarioLogado && (
-          <View accessible accessibilityRole="text" style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', paddingHorizontal: 16, paddingVertical: 5, backgroundColor: cores.azul }}>
-            <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: servidorOnline ? '#86EFAC' : '#D1D5DB', marginRight: 6 }} />
-            <Text style={{ color: '#FFFFFF', fontSize: 11 }}>{!API_CENTRAL_ATIVA ? 'Modo local' : sincronizando ? 'Sincronizando…' : servidorOnline === null ? 'Verificando conexão…' : servidorOnline ? 'Online' : 'Offline'}{pendenciasSync > 0 ? ` · ${pendenciasSync} pendente(s)` : ''}</Text>
-          </View>
-        )}
+        {usuarioLogado && React.isValidElement<React.ComponentProps<typeof Cabecalho>>(cabecalho) && cabecalho.type === Cabecalho
+          ? React.cloneElement(cabecalho, { direita: <><Pressable disabled={!API_CENTRAL_ATIVA} onPress={() => void mostrarPendencias()} accessibilityRole="button" accessibilityLabel={`Conexão: ${servidorOnline ? 'online' : servidorOnline === null ? 'verificando' : 'offline'}. ${pendenciasSync} pendências. Ver detalhes.`} hitSlop={8} style={{ flexDirection: 'row', alignItems: 'center', marginRight: 6, minHeight: 44 }}><View style={{ width: 7, height: 7, borderRadius: 4, marginRight: 4, backgroundColor: servidorOnline ? '#86EFAC' : '#D1D5DB' }} /><Text style={{ color: '#FFFFFF', fontSize: 10 }}>{!API_CENTRAL_ATIVA ? 'Local' : servidorOnline === null ? 'Verificando' : servidorOnline ? 'Online' : 'Offline'}{pendenciasSync > 0 ? ` · ${pendenciasSync}` : ''}</Text></Pressable>{cabecalho.props.direita}</> })
+          : cabecalho}
         {opcoes.rolar === false
           ? <View style={e.corpo}>{corpo}</View>
-          : <ScrollView style={opcoes.semPainel ? e.corpoAzul : e.corpo} contentContainerStyle={opcoes.semPadding ? undefined : e.conteudo} keyboardShouldPersistTaps="handled">{corpo}</ScrollView>}
+          : <ScrollView style={opcoes.semPainel ? e.corpoAzul : e.corpo} contentContainerStyle={opcoes.semPadding ? undefined : e.conteudo} keyboardShouldPersistTaps="handled" refreshControl={usuarioLogado && ['inicio', 'lista', 'contratos', 'responsaveis', 'historico'].includes(tela) ? <RefreshControl refreshing={atualizando} onRefresh={() => void atualizarManual()} colors={['#1056B5']} tintColor="#1056B5" /> : undefined}>{corpo}</ScrollView>}
         {opcoes.rodape}
         {!semBarra && <BarraInferior ativo={itemAtivo} azul aoIr={irPara} />}
         {gaveta}
@@ -2119,8 +2157,9 @@ function TelaInicial() {
               keyboardType="email-address"
               autoCapitalize="none"
               autoCorrect={false}
-              autoComplete="email"
-              textContentType="emailAddress"
+              autoComplete="username"
+              textContentType="username"
+              importantForAutofill="yes"
               accessibilityLabel="E-mail"
               returnKeyType="next"
             />
@@ -2138,6 +2177,7 @@ function TelaInicial() {
               autoCorrect={false}
               autoComplete="current-password"
               textContentType="password"
+              importantForAutofill="yes"
               accessibilityLabel="Senha"
               returnKeyType="go"
               onSubmitEditing={() => void entrarUsuario()}
@@ -2146,6 +2186,12 @@ function TelaInicial() {
               <Icone nome={mostrarSenha ? 'olhoFechado' : 'olho'} cor={cores.secundario} tamanho={20} />
             </Pressable>
           </View>
+
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 48 }}>
+            <Text style={[e.ajuda, { flex: 1 }]}>Lembrar meu e-mail neste dispositivo</Text>
+            <Switch value={lembrarEmail} accessibilityLabel="Lembrar meu e-mail neste dispositivo" onValueChange={valor => { setLembrarEmail(valor); if (!valor) { try { Preferencias.removeItemSync('login_email'); } catch {} } }} />
+          </View>
+          <Text style={e.ajuda}>Para salvar a senha, use o gerenciador de senhas do seu dispositivo.</Text>
 
           <Botao texto={entrando ? 'Entrando…' : 'Entrar'} aoPressionar={() => void entrarUsuario()} desabilitado={entrando} />
           {dicaPrimeiroAcesso && <Text style={[e.ajuda, { textAlign: 'center' }]}>Primeiro acesso neste aparelho: conectando ao servidor. Pode levar até 1 minuto.</Text>}
@@ -3012,7 +3058,7 @@ function TelaInicial() {
       { icone: 'sair', texto: 'Sair', acao: confirmarSaida, perigo: true },
     ];
     return moldura(
-      <Cabecalho titulo="Meu perfil" aoVoltar={() => voltarTela()} direita={<BotaoIcone nome="engrenagem" aoPressionar={() => navegarPara('editarPerfil')} rotulo="Configurações do perfil" />} />,
+      <Cabecalho titulo="Meu perfil" aoVoltar={() => voltarTela()} />,
       <>
         <View style={e.perfilTopo}>
           {fotoPerfil
@@ -3186,9 +3232,10 @@ function TelaInicial() {
       <>
         <View style={e.cartao}>
           <Text style={e.linhaTitulo}>Relatório completo · Excel</Text>
-          <Text style={e.ajuda}>Um arquivo .xlsx com resumo, inventário, contratos, responsáveis e histórico.</Text>
+          <Text style={e.ajuda}>Um arquivo .xlsx com resumo, inventário, contratos, responsáveis e histórico. Inclui os dados exibidos neste dispositivo, mesmo offline.</Text>
           <Botao texto={exportandoRelatorio ? 'Gerando arquivo…' : 'Exportar planilha (.xlsx)'} aoPressionar={() => void exportarRelatorio('xlsx')} desabilitado={exportandoRelatorio} />
         </View>
+        <Text style={e.ajuda}>Instituição: {nomeInstituicaoAtual}. {pendenciasSync > 0 ? `${pendenciasSync} operação(ões) ainda aguardam sincronização.` : 'Os dados podem não refletir alterações recentes de outros dispositivos.'}</Text>
         <Text style={e.tituloBloco}>Exportar por categoria · CSV</Text>
         {(['Inventário', 'Contratos', 'Responsáveis', 'Histórico', 'Resumo'] as const).map((nome) => (
           <Pressable key={nome} disabled={exportandoRelatorio} onPress={() => void exportarRelatorio('csv', nome)} accessibilityRole="button" style={[e.itemLista, exportandoRelatorio && e.botaoDesabilitado]}>
