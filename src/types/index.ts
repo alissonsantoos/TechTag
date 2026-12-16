@@ -23,7 +23,7 @@ export type Tela =
   | 'responsaveis' | 'responsavelDetalhe' | 'editarResponsavel'
   | 'historico' | 'ocorrencia'
   | 'perfil' | 'editarPerfil' | 'notificacoes' | 'sobre'
-  | 'equipe' | 'entrarEquipe' | 'relatorios';
+  | 'equipe' | 'entrarEquipe' | 'relatorios' | 'lixeira';
 
 export type Contrato = { id: string; fornecedor: string; numero: string; data_inicio: string; data_vencimento: string; observacoes: string };
 export type Responsavel = { id: string; nome: string; email: string; telefone: string; setor: string; unidade: string };

@@ -1,0 +1,2 @@
+# 0.11.0
+Importação Web em lotes de 100, até 3000 linhas conforme plano, arquivo de até 20 MB. Atualização por hostname opcional para administrador; campos vazios podem substituir dados existentes. Selecione antes de carregar. Relatório XLSX de erros e repetição de falhas. Backend usa transação, bloqueio por instituição e savepoints. Não é uma operação SQL única por lote. Testes de integração e carga ainda necessários; Mobile não alterado. Preserve .env e reinicie API e Web.

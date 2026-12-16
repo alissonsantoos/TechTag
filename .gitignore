@@ -39,3 +39,13 @@ coverage/
 Thumbs.db
 
 src/app/index.tsx.bak
+
+node_modules/
+.env
+.env.*
+!.env.example
+dist/
+.expo/
+*.apk
+*.aab
+*.log

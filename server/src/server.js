@@ -1,3 +1,7 @@
+import {installCheckout,confirm} from './checkout.js';
+import { installPlatform } from './platform.js';
+import { acessoAtivo, assinatura, instalarSaas } from './saas.js';
+import { readFile } from 'node:fs/promises';
 import bcrypt from 'bcryptjs';
 import cors from 'cors';
 import 'dotenv/config';
@@ -24,7 +28,8 @@ const pool = new Pool({
   ssl: process.env.PG_SSL === 'true'
     ? { rejectUnauthorized: false }
     : undefined,
-  max: 10,
+  max: Math.min(50, Math.max(1, Number(process.env.PG_POOL_MAX) || 10)),
+  connectionTimeoutMillis: 10000,
   idleTimeoutMillis: 30000
 });
 
@@ -77,7 +82,7 @@ const bloquear = (res, segundos, msg) => res.status(429).json({ erro: msg || `Mu
 // ---- Regras de senha (as mesmas do aplicativo): 8+ caracteres, ao menos uma letra e um número ----
 const senhaNova = z.string({ required_error: 'Informe a nova senha.' })
   .min(8, 'A senha precisa ter pelo menos 8 caracteres.')
-  .max(128, 'A senha pode ter no máximo 128 caracteres.')
+  .max(20, 'A senha pode ter no máximo 20 caracteres.')
   .regex(/[A-Za-zÀ-ÿ]/, 'A senha precisa ter ao menos uma letra.')
   .regex(/\d/, 'A senha precisa ter ao menos um número.');
 
@@ -122,13 +127,22 @@ const auth = asyncRoute(async (req, res, next) => {
     if (!q.rowCount || !q.rows[0].ativo) return res.status(401).json({ erro: 'Sessão inválida ou usuário inativo.' });
     const alterada = q.rows[0].senha_alterada_em;
     if (alterada && payload.iat < Math.floor(new Date(alterada).getTime() / 1000)) return res.status(401).json({ erro: 'Sua senha foi alterada. Entre novamente.' });
-    req.user = q.rows[0]; next();
+    req.user = q.rows[0];
+    const path=req.path;
+    if (/^\/api\/(equipamentos|contratos|responsaveis|historico|lixeira|equipe)(\/|$)/.test(path)) {
+      const a=await assinatura(pool,req.user.instituicao_id);
+      if (!acessoAtivo(a) && !['/api/equipe/sair','/api/equipe/entrar'].includes(path)) return res.status(403).json({erro:'Assinatura inativa. Consulte seu plano.'});
+      if ((path.startsWith('/api/contratos') || path.startsWith('/api/lixeira/contratos/')) && !a?.contratos) return res.status(403).json({erro:'Contratos não incluídos no plano.'});
+      if (path.includes('/documento') && !a?.documentos) return res.status(403).json({erro:'Documentos não incluídos no plano.'});
+      if (path.startsWith('/api/equipe') && !a?.equipe && !['/api/equipe/sair','/api/equipe/entrar'].includes(path)) return res.status(403).json({erro:'Equipe não incluída no plano.'});
+    }
+    next();
   } catch { return res.status(401).json({ erro: 'Token inválido ou expirado.' }); }
 });
 const admin = (req, res, next) => req.user?.papel === 'admin' ? next() : res.status(403).json({ erro: 'Apenas administradores podem realizar esta ação.' });
-/** Contratos: criar, editar e excluir é permitido somente ao administrador. */
-const soAdminContratos = resource => (req, res, next) => resource === 'contratos' && req.user?.papel !== 'admin'
-  ? res.status(403).json({ erro: 'Apenas o administrador pode criar, editar ou excluir contratos.' }) : next();
+/** Membros podem criar e editar apenas equipamentos. */
+const permissaoEscrita = resource => (req, res, next) => resource !== 'equipamentos' && req.user?.papel !== 'admin'
+  ? res.status(403).json({ erro: 'Apenas o administrador pode alterar este recurso.' }) : next();
 const registerSchema = z.object({ nome: z.string().trim().min(2).max(120), email: z.string().trim().email().max(254), senha: senhaNova, tipo: z.enum(['individual', 'profissional']).default('individual'), nomeInstituicao: z.string().trim().max(160).optional(), codigoConvite: z.string().trim().max(32).optional() });
 app.post('/api/auth/register', asyncRoute(async (req, res) => {
   const input = registerSchema.parse(req.body); const email = input.email.toLowerCase();
@@ -140,7 +154,7 @@ app.post('/api/auth/register', asyncRoute(async (req, res) => {
     const userId = randomUUID();
     let instId, instName, instType, limit, invite, role = 'admin';
     if (input.codigoConvite) {
-      const found = await client.query("SELECT id,nome,tipo,limite_usuarios,codigo_convite FROM instituicoes WHERE codigo_convite=$1 AND tipo='profissional' FOR UPDATE", [input.codigoConvite.toUpperCase()]);
+      const found = await client.query("SELECT i.id,i.nome,i.tipo,COALESCE(p.limite_usuarios,i.limite_usuarios) AS limite_usuarios,i.codigo_convite FROM instituicoes i JOIN assinaturas a ON a.instituicao_id=i.id JOIN planos p ON p.codigo=a.plano_codigo WHERE i.codigo_convite=$1 AND i.tipo='profissional' AND p.equipe AND a.status IN ('ativa','avaliacao') AND (a.expira_em IS NULL OR a.expira_em>now()) FOR UPDATE OF i", [input.codigoConvite.toUpperCase()]);
       if (!found.rowCount) { await client.query('ROLLBACK'); return res.status(404).json({ erro: 'Código de convite inválido.' }); }
       const inst = found.rows[0];
       const count = await client.query('SELECT count(*)::int AS total FROM usuarios WHERE instituicao_id=$1 AND ativo=true', [inst.id]);
@@ -277,6 +291,12 @@ const LIMITES_CAMPOS = {
   historico: { hostname: 30, tipo: 20, titulo: 60, descricao: 300, autor: 80 },
 };
 function validarLimites(resource, data) {
+  for (const campo of ['data_inicio','data_vencimento','vencimento']) {
+    const v=data[campo]; if(v==null||v==='')continue;
+    if(typeof v!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(v))return `Data inválida: ${campo}.`;
+    const d=new Date(v+'T00:00:00Z');if(!Number.isFinite(d.getTime())||d.toISOString().slice(0,10)!==v||v.startsWith('0000'))return `Data inválida: ${campo}.`;
+  }
+  if(data.data_inicio&&data.data_vencimento&&data.data_inicio>data.data_vencimento)return 'Vencimento anterior ao início.';
   for (const [campo, max] of Object.entries(LIMITES_CAMPOS[resource] || {})) {
     const valor = data[campo];
     if (typeof valor === 'string' && valor.length > max) return `O campo ${campo} aceita no máximo ${max} caracteres.`;
@@ -291,7 +311,7 @@ function validarLimites(resource, data) {
 /** O contrato informado precisa existir na instituição do usuário. */
 async function validarContratoDaInstituicao(m, req) {
   if (!m.contrato_id) return null;
-  const c = await pool.query('SELECT 1 FROM contratos WHERE id=$1 AND instituicao_id=$2', [m.contrato_id, req.user.instituicao_id]);
+  const c = await pool.query('SELECT 1 FROM contratos WHERE id=$1 AND instituicao_id=$2 AND excluido_em IS NULL', [m.contrato_id, req.user.instituicao_id]);
   return c.rowCount ? null : 'Contrato não encontrado nesta instituição.';
 }
 const resources = {
@@ -321,12 +341,139 @@ const resources = {
   responsaveis: { fields: ['nome', 'email', 'telefone', 'setor', 'unidade'], required: ['nome'], adminDelete: true },
   historico: { fields: ['equipamento_id', 'hostname', 'tipo', 'titulo', 'descricao', 'autor', 'criado_em'], required: ['equipamento_id', 'hostname', 'tipo', 'titulo', 'autor'], adminDelete: true }
 };
+const trashResources = ['equipamentos','contratos','responsaveis'];
+await pool.query(`BEGIN; ${trashResources.map(t=>`ALTER TABLE ${t} ADD COLUMN IF NOT EXISTS excluido_em TIMESTAMPTZ; ALTER TABLE ${t} ADD COLUMN IF NOT EXISTS excluido_por TEXT;`).join(' ')} COMMIT;`);
+await pool.query(await readFile(new URL('../sql/migrations/001_saas.sql', import.meta.url), 'utf8'));
+await pool.query(await readFile(new URL('../sql/migrations/003_checkout.sql', import.meta.url), 'utf8'));
+await pool.query(await readFile(new URL('../sql/migrations/004_requests.sql', import.meta.url), 'utf8'));
+await pool.query(await readFile(new URL('../sql/migrations/005_direct.sql', import.meta.url), 'utf8'));
+instalarSaas(app,pool,auth,asyncRoute);
+installCheckout(app,pool,auth,asyncRoute);
+await pool.query(await readFile(new URL("../sql/migrations/002_platform.sql", import.meta.url), "utf8"));
+installPlatform(app,pool,auth,asyncRoute);
+app.get('/api/lixeira', auth, admin, asyncRoute(async (req,res)=>{
+  const plano=await assinatura(pool,req.user.instituicao_id);
+  const results=await Promise.all(trashResources.filter(t=>t!=='contratos'||plano?.contratos).map(async t=> (await pool.query(`SELECT *, '${t}' AS recurso FROM ${t} WHERE instituicao_id=$1 AND excluido_em IS NOT NULL`,[req.user.instituicao_id])).rows));
+  res.json(results.flat().sort((a,b)=>new Date(b.excluido_em)-new Date(a.excluido_em)));
+}));
+app.post('/api/lixeira/:recurso/:id/restaurar', auth, admin, asyncRoute(async(req,res)=>{
+  const t=req.params.recurso;if(!trashResources.includes(t))return res.status(400).json({erro:'Recurso inválido.'});
+  const q=await pool.query(`UPDATE ${t} SET excluido_em=NULL,excluido_por=NULL,atualizado_em=now() WHERE id=$1 AND instituicao_id=$2 AND excluido_em IS NOT NULL RETURNING *`,[req.params.id,req.user.instituicao_id]);
+  if(!q.rowCount)return res.status(404).json({erro:'Registro não encontrado na lixeira.'});res.json(q.rows[0]);
+}));
+async function moverLixeira(req,res,t){
+  if(!trashResources.includes(t))return res.status(405).json({erro:'Recurso não permitido.'});
+  const q=await pool.query(`UPDATE ${t} SET excluido_em=COALESCE(excluido_em,now()),excluido_por=COALESCE(excluido_por,$3),atualizado_em=now() WHERE id=$1 AND instituicao_id=$2 RETURNING id`,[req.params.id,req.user.instituicao_id,req.user.nome]);
+  if(!q.rowCount)return res.status(404).json({erro:'Registro não encontrado.'});res.status(204).end();
+}
+app.post('/api/lixeira/:recurso/:id',auth,admin,asyncRoute(async(req,res)=>moverLixeira(req,res,req.params.recurso)));
+// Documentos privados: metadados separados para não expor caminhos no CRUD comum.
+await pool.query(`CREATE TABLE IF NOT EXISTS documentos_contratuais (
+ contrato_id UUID PRIMARY KEY REFERENCES contratos(id), instituicao_id UUID NOT NULL,
+ caminho TEXT NOT NULL, nome TEXT NOT NULL, tamanho INTEGER NOT NULL,
+ autor TEXT NOT NULL, criado_em TIMESTAMPTZ NOT NULL DEFAULT now())`);
+await pool.query(`CREATE TABLE IF NOT EXISTS anexos_contratuais (
+ id UUID PRIMARY KEY, contrato_id UUID NOT NULL REFERENCES contratos(id), instituicao_id UUID NOT NULL,
+ caminho TEXT NOT NULL, nome TEXT NOT NULL, categoria TEXT NOT NULL, tamanho INTEGER NOT NULL,
+ autor TEXT NOT NULL, criado_em TIMESTAMPTZ NOT NULL DEFAULT now())`);
+await pool.query('CREATE INDEX IF NOT EXISTS anexos_contrato_idx ON anexos_contratuais(instituicao_id, contrato_id)');
+const empresarial = (req,res,next) => req.user.instituicao_tipo === 'profissional' ? next() : res.status(403).json({erro:'Disponível apenas para administradores empresariais.'});
+const storage = async (method,path,body) => {
+ const url=process.env.SUPABASE_URL, key=process.env.SUPABASE_SECRET_KEY;
+ if(!url || !key) throw new Error('Storage não configurado.');
+ const bucket=encodeURIComponent(process.env.SUPABASE_STORAGE_BUCKET || 'contratos');
+ const response=await fetch(`${url.replace(/\/$/,'')}/storage/v1/object/${bucket}/${path.split('/').map(encodeURIComponent).join('/')}`,{method,headers:{apikey:key,...(key.startsWith('eyJ')?{Authorization:`Bearer ${key}`} : {}),...(body?{'Content-Type':'application/pdf'}:{})},body,signal:AbortSignal.timeout(60000)});
+ if(!response.ok) throw new Error(`Storage HTTP ${response.status}`); return response;
+};
+const documentoContrato = async (req,res,next) => {
+ try { if(!z.string().uuid().safeParse(req.params.id).success) return res.status(400).json({erro:'Contrato inválido.'});
+ const q=await pool.query('SELECT id FROM contratos WHERE id=$1 AND instituicao_id=$2 AND excluido_em IS NULL',[req.params.id,req.user.instituicao_id]);
+ if(!q.rowCount)return res.status(404).json({erro:'Contrato não encontrado.'}); next(); }catch(e){next(e)}
+};
+app.get('/api/contratos/documentos/relatorio',auth,admin,empresarial,asyncRoute(async(req,res)=>{
+ const q=await pool.query(`SELECT d.contrato_id::text AS id,c.numero,c.fornecedor,d.nome,'Principal' AS categoria,d.tamanho,d.autor,d.criado_em FROM documentos_contratuais d JOIN contratos c ON c.id=d.contrato_id AND c.instituicao_id=d.instituicao_id WHERE d.instituicao_id=$1 AND c.excluido_em IS NULL UNION ALL SELECT a.id::text,c.numero,c.fornecedor,a.nome,a.categoria,a.tamanho,a.autor,a.criado_em FROM anexos_contratuais a JOIN contratos c ON c.id=a.contrato_id AND c.instituicao_id=a.instituicao_id WHERE a.instituicao_id=$1 AND c.excluido_em IS NULL ORDER BY criado_em DESC`,[req.user.instituicao_id]);res.json(q.rows);
+}));
+const docPath='/api/contratos/:id/documento';
+const docGuard=[auth,admin,empresarial,documentoContrato];
+app.get(docPath,...docGuard,asyncRoute(async(req,res)=>{
+ const q=await pool.query('SELECT nome,tamanho,autor,criado_em FROM documentos_contratuais WHERE contrato_id=$1 AND instituicao_id=$2',[req.params.id,req.user.instituicao_id]);res.json(q.rows[0]||null);
+}));
+app.get(docPath+'/arquivo',...docGuard,asyncRoute(async(req,res)=>{
+ const q=await pool.query('SELECT caminho,nome FROM documentos_contratuais WHERE contrato_id=$1 AND instituicao_id=$2',[req.params.id,req.user.instituicao_id]);if(!q.rowCount)return res.status(404).json({erro:'Documento não encontrado.'});
+ const r=await storage('GET',q.rows[0].caminho);res.set({'Content-Type':'application/pdf','Cache-Control':'no-store','Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(q.rows[0].nome)}`});res.send(Buffer.from(await r.arrayBuffer()));
+}));
+app.put(docPath,...docGuard,express.raw({type:'application/pdf',limit:'10mb'}),asyncRoute(async(req,res)=>{
+ if(!Buffer.isBuffer(req.body)||req.body.length<5||req.body.subarray(0,5).toString()!=='%PDF-')return res.status(400).json({erro:'Envie um PDF válido.'});
+ let nome;try{nome=decodeURIComponent(req.get('X-File-Name')||'contrato.pdf').replace(/[\x00-\x1f\x7f/\\]/g,'_').slice(0,180)}catch{return res.status(400).json({erro:'Nome inválido.'})}
+ const client=await pool.connect();const caminho=`${req.user.instituicao_id}/${req.params.id}/${randomUUID()}.pdf`;let uploaded=false,old;
+ try{await client.query('BEGIN');const lock=await client.query('SELECT id FROM contratos WHERE id=$1 AND instituicao_id=$2 AND excluido_em IS NULL FOR UPDATE',[req.params.id,req.user.instituicao_id]);if(!lock.rowCount){await client.query('ROLLBACK');return res.status(404).json({erro:'Contrato não encontrado.'})}old=(await client.query('SELECT caminho FROM documentos_contratuais WHERE contrato_id=$1',[req.params.id])).rows[0];await storage('POST',caminho,req.body);uploaded=true;
+ await client.query(`INSERT INTO documentos_contratuais(contrato_id,instituicao_id,caminho,nome,tamanho,autor) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(contrato_id) DO UPDATE SET caminho=EXCLUDED.caminho,nome=EXCLUDED.nome,tamanho=EXCLUDED.tamanho,autor=EXCLUDED.autor,criado_em=now()`,[req.params.id,req.user.instituicao_id,caminho,nome,req.body.length,req.user.nome]);await client.query('COMMIT');
+ }catch(e){await client.query('ROLLBACK');if(uploaded)await storage('DELETE',caminho).catch(()=>{});throw e}finally{client.release()}
+ if(old)await storage('DELETE',old.caminho).catch(()=>console.warn('Falha na limpeza de documento substituído'));res.json({ok:true});
+}));
+app.delete(docPath,...docGuard,asyncRoute(async(req,res)=>{
+ const q=await pool.query('DELETE FROM documentos_contratuais WHERE contrato_id=$1 AND instituicao_id=$2 RETURNING caminho',[req.params.id,req.user.instituicao_id]);if(q.rowCount)await storage('DELETE',q.rows[0].caminho).catch(()=>console.warn('Falha na limpeza de documento removido'));res.json({ok:true});
+}));
+// Anexos adicionais: preserva o documento principal e a API anterior.
+const anexosPath='/api/contratos/:id/documentos';
+app.get(anexosPath,...docGuard,asyncRoute(async(req,res)=>{
+ const q=await pool.query('SELECT id,nome,categoria,tamanho,autor,criado_em FROM anexos_contratuais WHERE contrato_id=$1 AND instituicao_id=$2 ORDER BY criado_em DESC',[req.params.id,req.user.instituicao_id]);res.json(q.rows);
+}));
+app.post(anexosPath,...docGuard,express.raw({type:'application/pdf',limit:'10mb'}),asyncRoute(async(req,res)=>{
+ if(!Buffer.isBuffer(req.body)||req.body.subarray(0,5).toString()!=='%PDF-')return res.status(400).json({erro:'Envie um PDF válido.'});
+ const categoria=String(req.query.categoria||'Outro');if(!['Contrato','Aditivo','Nota fiscal','Termo','Comprovante','Outro'].includes(categoria))return res.status(400).json({erro:'Categoria inválida.'});
+ let nome;try{nome=decodeURIComponent(req.get('X-File-Name')||'anexo.pdf').replace(/[^\p{L}\p{N} ._()-]/gu,'_').slice(0,180)||'anexo.pdf'}catch{return res.status(400).json({erro:'Nome inválido.'})}
+ const id=randomUUID(), caminho=`${req.user.instituicao_id}/${req.params.id}/${id}.pdf`;
+ await storage('POST',caminho,req.body);
+ try{const q=await pool.query(`INSERT INTO anexos_contratuais(id,contrato_id,instituicao_id,caminho,nome,categoria,tamanho,autor) SELECT $1,id,instituicao_id,$4,$5,$6,$7,$8 FROM contratos WHERE id=$2 AND instituicao_id=$3 AND excluido_em IS NULL RETURNING id`,[id,req.params.id,req.user.instituicao_id,caminho,nome,categoria,req.body.length,req.user.nome]);if(!q.rowCount){await storage('DELETE',caminho).catch(()=>{});return res.status(404).json({erro:'Contrato não encontrado.'})}}catch(e){await storage('DELETE',caminho).catch(()=>{});throw e}res.status(201).json({id});
+}));
+app.get(anexosPath+'/:anexo',...docGuard,asyncRoute(async(req,res)=>{
+ if(!z.string().uuid().safeParse(req.params.anexo).success)return res.status(400).json({erro:'Anexo inválido.'});
+ const q=await pool.query('SELECT caminho,nome FROM anexos_contratuais WHERE id=$1 AND contrato_id=$2 AND instituicao_id=$3',[req.params.anexo,req.params.id,req.user.instituicao_id]);if(!q.rowCount)return res.status(404).json({erro:'Anexo não encontrado.'});const r=await storage('GET',q.rows[0].caminho);res.set({'Content-Type':'application/pdf','Cache-Control':'no-store','Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(q.rows[0].nome)}`});res.send(Buffer.from(await r.arrayBuffer()));
+}));
+app.delete(anexosPath+'/:anexo',...docGuard,asyncRoute(async(req,res)=>{
+ if(!z.string().uuid().safeParse(req.params.anexo).success)return res.status(400).json({erro:'Anexo inválido.'});
+ const q=await pool.query('DELETE FROM anexos_contratuais WHERE id=$1 AND contrato_id=$2 AND instituicao_id=$3 RETURNING caminho',[req.params.anexo,req.params.id,req.user.instituicao_id]);if(!q.rowCount)return res.status(404).json({erro:'Anexo não encontrado.'});await storage('DELETE',q.rows[0].caminho).catch(()=>console.warn('Falha na limpeza de anexo'));res.json({ok:true});
+}));
+// Importação em lotes: uma transação por lote, com isolamento por instituição.
+app.post('/api/equipamentos/importacao', auth, asyncRoute(async (req,res)=>{
+ const rows=z.array(z.object({id:z.string().uuid(),data:z.record(z.any()),atualizar:z.boolean().optional()})).min(1).max(100).parse(req.body);
+ const c=await pool.connect(), results=[]; const tenant=req.user.instituicao_id;
+ try {
+  await c.query('BEGIN');
+  await c.query('SELECT id FROM instituicoes WHERE id=$1 FOR UPDATE',[tenant]);
+  const a=await assinatura(c,tenant);
+  if(!acessoAtivo(a)){await c.query('ROLLBACK');return res.status(403).json({erro:'Assinatura inativa.'});}
+  for(const row of rows){
+   await c.query('SAVEPOINT import_row');
+   try {
+    const data=Object.fromEntries(Object.entries(row.data).filter(([k])=>resources.equipamentos.fields.includes(k)&&k!=='responsavel_id'));
+    if(typeof data.hostname!=='string'||!data.hostname.trim())throw Error('Hostname obrigatório.');
+    if(Object.entries(data).some(([k,v])=>k==='monitores'? !Array.isArray(v)||v.some(x=>typeof x!=='string'):v!==null&&typeof v!=='string'))throw Error('Campos inválidos.');
+    if(data.contrato_id){if(!a.contratos||!z.string().uuid().safeParse(data.contrato_id).success||!(await c.query('SELECT 1 FROM contratos WHERE id=$1 AND instituicao_id=$2 AND excluido_em IS NULL',[data.contrato_id,tenant])).rowCount)throw Error('Contrato inválido ou não incluído no plano.');}
+    const matches=(await c.query('SELECT * FROM equipamentos WHERE instituicao_id=$1 AND excluido_em IS NULL AND lower(trim(hostname))=lower(trim($2)) LIMIT 2',[tenant,data.hostname])).rows;
+    const replay=(await c.query('SELECT id FROM equipamentos WHERE id=$1 AND instituicao_id=$2 AND excluido_em IS NULL',[row.id,tenant])).rowCount;
+    if(replay){results.push({id:row.id,result:'Importado'});await c.query('RELEASE SAVEPOINT import_row');continue;}
+    if(matches.length>1)throw Error('Hostname ambíguo.');
+    const old=matches[0]; if(old&&!row.atualizar)throw Error('Hostname duplicado.');
+    if(old&&req.user.papel!=='admin')throw Error('Somente administrador pode atualizar por importação.');
+    const merged={...old,...data};const err=validarLimites('equipamentos',data)||validarEquipamento(merged,old);if(err)throw Error(err);
+    const keys=Object.keys(data), vals=keys.map(k=>k==='monitores'?JSON.stringify(data[k]):data[k]);
+    if(old){await c.query(`UPDATE equipamentos SET ${keys.map((k,i)=>k+'=$'+(i+1)).join(',')}, atualizado_em=now() WHERE id=$${vals.length+1} AND instituicao_id=$${vals.length+2}`,[...vals,old.id,tenant]);}
+    else {const used=Number((await c.query('SELECT count(*) FROM equipamentos WHERE instituicao_id=$1 AND excluido_em IS NULL',[tenant])).rows[0].count);if(a.limite_equipamentos!=null&&used>=a.limite_equipamentos)throw Error('Limite do plano atingido.');await c.query(`INSERT INTO equipamentos (id,instituicao_id,${keys.join(',')}) VALUES (${[row.id,tenant,...vals].map((_,i)=>'$'+(i+1)).join(',')})`,[row.id,tenant,...vals]);}
+    await c.query("INSERT INTO historico(id,instituicao_id,equipamento_id,hostname,tipo,titulo,descricao,autor) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",[randomUUID(),tenant,old?.id||row.id,data.hostname,old?'atualizacao':'cadastro','Importação de planilha','Registro processado em lote',req.user.nome]);
+    await c.query('RELEASE SAVEPOINT import_row');results.push({id:row.id,result:old?'Atualizado':'Importado'});
+   }catch(e){await c.query('ROLLBACK TO SAVEPOINT import_row');await c.query('RELEASE SAVEPOINT import_row');results.push({id:row.id,result:'Falha: '+(e.code==='23505'?'Registro duplicado.':e.code?'Dados rejeitados pelo banco.':e.message)});}
+  }
+  await c.query('COMMIT');res.json(results);
+ }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
+}));
 for (const [resource, meta] of Object.entries(resources)) {
   const table = resource;
-  app.get(`/api/${resource}`, auth, asyncRoute(async (req, res) => { const q = await pool.query(`SELECT * FROM ${table} WHERE instituicao_id=$1 ORDER BY criado_em DESC NULLS LAST`, [req.user.instituicao_id]); res.json(q.rows); }));
-  app.post(`/api/${resource}`, auth, soAdminContratos(resource), asyncRoute(async (req, res) => { const data = z.record(z.any()).parse(req.body); for (const f of meta.required) if (data[f] === undefined || data[f] === null || data[f] === '') return res.status(400).json({ erro: `Campo obrigatório: ${f}` }); { const erroLim = validarLimites(resource, data); if (erroLim) return res.status(400).json({ erro: erroLim }); } if (resource === 'equipamentos') { const erroEq = validarEquipamento(data) || await validarContratoDaInstituicao(data, req); if (erroEq) return res.status(400).json({ erro: erroEq }); } if (resource === 'historico') { const e = await pool.query('SELECT 1 FROM equipamentos WHERE id=$1 AND instituicao_id=$2', [data.equipamento_id, req.user.instituicao_id]); if (!e.rowCount) return res.status(400).json({ erro: 'Equipamento não pertence a esta instituição.' }); } const keys = meta.fields.filter(k => data[k] !== undefined); const values = keys.map(k => k === 'monitores' && Array.isArray(data[k]) ? JSON.stringify(data[k]) : data[k]); const cols = ['id', 'instituicao_id', ...keys]; const clientId = typeof data.id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(data.id) ? data.id : randomUUID(); const vals = [clientId, req.user.instituicao_id, ...values]; const placeholders = vals.map((_, i) => `$${i + 1}`); const q = await pool.query(`INSERT INTO ${table} (${cols.join(',')}) VALUES (${placeholders.join(',')}) ON CONFLICT (id) DO NOTHING RETURNING *`, vals); if (q.rowCount) { res.status(201).json(q.rows[0]); return; } const existente = await pool.query(`SELECT * FROM ${table} WHERE id=$1 AND instituicao_id=$2`, [clientId, req.user.instituicao_id]); if (!existente.rowCount) return res.status(409).json({ erro: 'Identificador já utilizado por outro registro.' }); res.status(200).json(existente.rows[0]); }));
-  app.patch(`/api/${resource}/:id`, auth, soAdminContratos(resource), asyncRoute(async (req, res) => { if (resource === 'historico') return res.status(405).json({ erro: 'Histórico é imutável; registre um novo evento.' }); const data = z.record(z.any()).parse(req.body); { const erroLim = validarLimites(resource, data); if (erroLim) return res.status(400).json({ erro: erroLim }); } if (resource === 'equipamentos') { const atualEq = await pool.query('SELECT * FROM equipamentos WHERE id=$1 AND instituicao_id=$2', [req.params.id, req.user.instituicao_id]); if (!atualEq.rowCount) return res.status(404).json({ erro: 'Registro não encontrado.' }); const edicaoDoFormulario = data.tipo !== undefined || data.contrato_id !== undefined; const mesclado = { ...atualEq.rows[0], ...data }; const erroEq = validarEquipamento(mesclado, atualEq.rows[0], edicaoDoFormulario) || (edicaoDoFormulario ? await validarContratoDaInstituicao(mesclado, req) : null); if (erroEq) return res.status(400).json({ erro: erroEq }); } const keys = meta.fields.filter(k => data[k] !== undefined); if (!keys.length) return res.status(400).json({ erro: 'Nenhum campo válido enviado.' }); const values = keys.map(k => k === 'monitores' && Array.isArray(data[k]) ? JSON.stringify(data[k]) : data[k]); const sets = keys.map((k, i) => `${k}=$${i + 1}`); values.push(req.params.id, req.user.instituicao_id); const q = await pool.query(`UPDATE ${table} SET ${sets.join(',')}, atualizado_em=now() WHERE id=$${values.length - 1} AND instituicao_id=$${values.length} RETURNING *`, values); if (!q.rowCount) return res.status(404).json({ erro: 'Registro não encontrado.' }); res.json(q.rows[0]); }));
-  app.delete(`/api/${resource}/:id`, auth, admin, asyncRoute(async (req, res) => { if (resource === 'historico') return res.status(405).json({ erro: 'O histórico é imutável; registre um novo evento.' }); const q = await pool.query(`DELETE FROM ${table} WHERE id=$1 AND instituicao_id=$2 RETURNING id`, [req.params.id, req.user.instituicao_id]); if (!q.rowCount) return res.status(404).json({ erro: 'Registro não encontrado.' }); res.status(204).end(); }));
+  app.get(`/api/${resource}`, auth, asyncRoute(async (req, res) => { const q = await pool.query(`SELECT * FROM ${table} WHERE instituicao_id=$1 ${resource === 'historico' ? '' : 'AND excluido_em IS NULL'} ORDER BY criado_em DESC NULLS LAST`, [req.user.instituicao_id]); res.json(q.rows); }));
+  app.post(`/api/${resource}`, auth, permissaoEscrita(resource), asyncRoute(async (req, res) => { const data = z.record(z.any()).parse(req.body); for (const f of meta.required) if (data[f] === undefined || data[f] === null || data[f] === '') return res.status(400).json({ erro: `Campo obrigatório: ${f}` }); { const erroLim = validarLimites(resource, data); if (erroLim) return res.status(400).json({ erro: erroLim }); } if (resource === 'equipamentos') { const erroEq = validarEquipamento(data) || await validarContratoDaInstituicao(data, req); if (erroEq) return res.status(400).json({ erro: erroEq }); } if (resource === 'historico') { const e = await pool.query('SELECT 1 FROM equipamentos WHERE id=$1 AND instituicao_id=$2 AND excluido_em IS NULL', [data.equipamento_id, req.user.instituicao_id]); if (!e.rowCount) return res.status(400).json({ erro: 'Equipamento não pertence a esta instituição.' }); } const keys = meta.fields.filter(k => data[k] !== undefined); const values = keys.map(k => k === 'monitores' && Array.isArray(data[k]) ? JSON.stringify(data[k]) : data[k]); const cols = ['id', 'instituicao_id', ...keys]; const clientId = typeof data.id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(data.id) ? data.id : randomUUID(); const vals = [clientId, req.user.instituicao_id, ...values]; const placeholders = vals.map((_, i) => `$${i + 1}`); const insert = `INSERT INTO ${table} (${cols.join(',')}) VALUES (${placeholders.join(',')}) ON CONFLICT (id) DO NOTHING RETURNING *`; const q = resource === 'equipamentos' && req.user.papel !== 'admin' ? await pool.query(`WITH changed AS (${insert}), audit AS (INSERT INTO historico (id,instituicao_id,equipamento_id,hostname,tipo,titulo,descricao,autor) SELECT gen_random_uuid(),instituicao_id,id,hostname,'cadastro','Cadastro no sistema','Equipamento criado',$${vals.length+1} FROM changed) SELECT * FROM changed`, [...vals,req.user.nome]) : await pool.query(insert, vals); if (q.rowCount) { res.status(201).json(q.rows[0]); return; } const existente = await pool.query(`SELECT * FROM ${table} WHERE id=$1 AND instituicao_id=$2`, [clientId, req.user.instituicao_id]); if (existente.rows[0]?.excluido_em) return res.status(409).json({erro:'Registro está na lixeira. Restaure-o antes de editar.'}); if (!existente.rowCount) return res.status(409).json({ erro: 'Identificador já utilizado por outro registro.' }); res.status(200).json(existente.rows[0]); }));
+  app.patch(`/api/${resource}/:id`, auth, permissaoEscrita(resource), asyncRoute(async (req, res) => { if (resource === 'historico') return res.status(405).json({ erro: 'Histórico é imutável; registre um novo evento.' }); const data = z.record(z.any()).parse(req.body); { const erroLim = validarLimites(resource, data); if (erroLim) return res.status(400).json({ erro: erroLim }); } if (resource === 'equipamentos') { const atualEq = await pool.query('SELECT * FROM equipamentos WHERE id=$1 AND instituicao_id=$2 AND excluido_em IS NULL', [req.params.id, req.user.instituicao_id]); if (!atualEq.rowCount) return res.status(404).json({ erro: 'Registro não encontrado.' }); const edicaoDoFormulario = data.tipo !== undefined || data.contrato_id !== undefined; const mesclado = { ...atualEq.rows[0], ...data }; const erroEq = validarEquipamento(mesclado, atualEq.rows[0], edicaoDoFormulario) || (edicaoDoFormulario ? await validarContratoDaInstituicao(mesclado, req) : null); if (erroEq) return res.status(400).json({ erro: erroEq }); } const keys = meta.fields.filter(k => data[k] !== undefined); if (!keys.length) return res.status(400).json({ erro: 'Nenhum campo válido enviado.' }); const values = keys.map(k => k === 'monitores' && Array.isArray(data[k]) ? JSON.stringify(data[k]) : data[k]); const sets = keys.map((k, i) => `${k}=$${i + 1}`); values.push(req.params.id, req.user.instituicao_id); const update = `UPDATE ${table} SET ${sets.join(',')}, atualizado_em=now() WHERE id=$${values.length - 1} AND instituicao_id=$${values.length} AND excluido_em IS NULL RETURNING *`; const q = resource === 'equipamentos' && req.user.papel !== 'admin' ? await pool.query(`WITH changed AS (${update}), audit AS (INSERT INTO historico (id,instituicao_id,equipamento_id,hostname,tipo,titulo,descricao,autor) SELECT gen_random_uuid(),instituicao_id,id,hostname,'atualizacao','Atualização de cadastro','Dados do equipamento atualizados',$${values.length+1} FROM changed) SELECT * FROM changed`, [...values,req.user.nome]) : await pool.query(update, values); if (!q.rowCount) return res.status(404).json({ erro: 'Registro não encontrado.' }); res.json(q.rows[0]); }));
+  app.delete(`/api/${resource}/:id`, auth, admin, asyncRoute(async (req, res) => { if (resource === 'historico') return res.status(405).json({ erro: 'O histórico é imutável; registre um novo evento.' }); return moverLixeira(req,res,table); }));
 }
 app.get('/api/equipe', auth, asyncRoute(async (req, res) => { if (req.user.instituicao_tipo !== 'profissional') return res.status(400).json({ erro: 'Recurso disponível apenas para contas empresariais.' }); const q = await pool.query('SELECT id,nome,email,papel,ativo,criado_em FROM usuarios WHERE instituicao_id=$1 ORDER BY CASE papel WHEN \'admin\' THEN 0 ELSE 1 END,nome', [req.user.instituicao_id]); res.json(q.rows); }));
 app.delete('/api/equipe/:id', auth, admin, asyncRoute(async (req, res) => {
@@ -353,7 +500,7 @@ app.post('/api/equipe/entrar', auth, asyncRoute(async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const found = await client.query("SELECT id,nome,tipo,limite_usuarios,codigo_convite FROM instituicoes WHERE codigo_convite=$1 AND tipo='profissional' FOR UPDATE", [input.codigo.toUpperCase()]);
+    const found = await client.query("SELECT i.id,i.nome,i.tipo,COALESCE(p.limite_usuarios,i.limite_usuarios) AS limite_usuarios,i.codigo_convite FROM instituicoes i JOIN assinaturas a ON a.instituicao_id=i.id JOIN planos p ON p.codigo=a.plano_codigo WHERE i.codigo_convite=$1 AND i.tipo='profissional' AND p.equipe AND a.status IN ('ativa','avaliacao') AND (a.expira_em IS NULL OR a.expira_em>now()) FOR UPDATE OF i", [input.codigo.toUpperCase()]);
     if (!found.rowCount) { await client.query('ROLLBACK'); return res.status(404).json({ erro: 'Código de convite inválido.' }); }
     const inst = found.rows[0];
     const count = await client.query('SELECT count(*)::int AS total FROM usuarios WHERE instituicao_id=$1 AND ativo=true', [inst.id]);
@@ -366,5 +513,9 @@ app.post('/api/equipe/entrar', auth, asyncRoute(async (req, res) => {
     });
   } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
 }));
-app.use((err, req, res, _next) => { if (err instanceof z.ZodError) { const sen = err.issues.find(i => ['senha', 'novaSenha', 'senhaAtual', 'codigo', 'email'].includes(String(i.path[0]))); if (sen) return res.status(400).json({ erro: sen.message, detalhes: err.issues.map(i => ({ campo: i.path.join('.'), mensagem: i.message })) }); } if (err instanceof z.ZodError) return res.status(400).json({ erro: 'Dados inválidos.', detalhes: err.issues.map(i => ({ campo: i.path.join('.'), mensagem: i.message })) }); if (err.code === '23505') return res.status(409).json({ erro: 'Já existe um registro com esses dados únicos.' }); if (err.code === '23503') return res.status(400).json({ erro: 'Uma referência relacionada não existe ou pertence a outra instituição.' }); console.error('API error', err); res.status(500).json({ erro: 'Erro interno. Consulte os logs do servidor.' }); });
+app.use((err, req, res, _next) => { if (err instanceof z.ZodError) { const sen = err.issues.find(i => ['senha', 'novaSenha', 'senhaAtual', 'codigo', 'email'].includes(String(i.path[0]))); if (sen) return res.status(400).json({ erro: sen.message, detalhes: err.issues.map(i => ({ campo: i.path.join('.'), mensagem: i.message })) }); } if (err instanceof z.ZodError) return res.status(400).json({ erro: 'Dados inválidos.', detalhes: err.issues.map(i => ({ campo: i.path.join('.'), mensagem: i.message })) }); if (err.code === 'P0001' && err.message.startsWith('SAAS_')) return res.status(403).json({erro:err.message==='SAAS_LIMITE'?'Limite do plano atingido.':'Assinatura inativa.'}); if (err.code === '23505') return res.status(409).json({ erro: 'Já existe um registro com esses dados únicos.' }); if (err.code === '23503') return res.status(400).json({ erro: 'Uma referência relacionada não existe ou pertence a outra instituição.' }); console.error('API error', err); res.status(500).json({ erro: 'Erro interno. Consulte os logs do servidor.' }); });
+// Reconciliacao periodica de cobrancas pendentes; webhook continua sendo o caminho principal.
+let reconciliando=false;
+async function reconciliar(){if(reconciliando||process.env.ASAAS_SANDBOX_ENABLED!=='true'||!process.env.ASAAS_API_KEY)return;reconciliando=true;try{const {rows}=await pool.query('SELECT instituicao_id FROM saas_checkout WHERE pagamento_id IS NOT NULL ORDER BY criado_em LIMIT 100');for(const r of rows){try{await confirm(pool,r.instituicao_id);}catch(e){console.warn('Falha na reconciliacao de pagamento',r.instituicao_id);}}}catch(e){console.warn('Falha na consulta de cobrancas pendentes');}finally{reconciliando=false;}}
+setInterval(()=>void reconciliar(),60000).unref();
 app.listen(port, () => console.log(`TechTag API ouvindo na porta ${port}`));

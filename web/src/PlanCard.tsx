@@ -1,0 +1,3 @@
+export type Plan={codigo:string;nome:string;preco_centavos:number;limite_equipamentos:number;limite_usuarios:number;contratos:boolean;documentos:boolean;equipe:boolean};
+export const money=(n:number)=>(n/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+export function PlanFeatures({p}:{p:Plan}){return <ul className="plan-features">{[[true,`${p.limite_equipamentos.toLocaleString('pt-BR')} equipamentos`],[true,`${p.limite_usuarios} ${p.limite_usuarios===1?'usuário':'usuários'}`],[p.contratos,'Gestão de contratos'],[p.documentos,'Documentos'],[p.equipe,'Gestão de equipe']].map(([ok,label])=><li key={String(label)} className={ok?'included':'excluded'}><span aria-label={ok?'Incluído':'Não incluído'}>{ok?'✓':'×'}</span>{label}</li>)}</ul>}

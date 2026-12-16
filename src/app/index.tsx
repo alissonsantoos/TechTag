@@ -1,3 +1,4 @@
+import {LixeiraMobile} from '../components/LixeiraMobile';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as Clipboard from 'expo-clipboard';
 import Constants from 'expo-constants';
@@ -356,6 +357,18 @@ function TelaInicial() {
   }
   const [senhaUsuario, setSenhaUsuario] = useState('');
   const [usuarioLogado, setUsuarioLogado] = useState<string | null>(null);
+  const [planoMobile, setPlanoMobile] = useState<{ identidade:string; ativa:boolean; assinatura:{nome:string; codigo:string; expira_em:string|null; limite_equipamentos:number|null; limite_usuarios:number|null; contratos:boolean; equipe:boolean}|null; uso:{equipamentos:number; usuarios:number} }|null>(null);
+  const [erroPlanoMobile,setErroPlanoMobile]=useState('');
+  const [mostrarPlanoMobile,setMostrarPlanoMobile]=useState(false);
+  const identidadePlano = `${emailLogado}:${instituicaoId}`;
+  async function consultarPlanoMobile(){
+    const identidade=identidadePlano;
+    try { const r=await requisicaoApi<Omit<NonNullable<typeof planoMobile>,'identidade'>>('/api/saas/assinatura');
+      if(sessaoAtiva.current===identidade){setPlanoMobile({...r,identidade});setErroPlanoMobile('');}
+    } catch(e){if(sessaoAtiva.current===identidade){setPlanoMobile(null);setErroPlanoMobile(e instanceof Error?e.message:'Não foi possível validar a assinatura.');}}
+  }
+  useEffect(()=>{if(!API_CENTRAL_ATIVA||!usuarioLogado||!instituicaoId)return;void consultarPlanoMobile();const t=setInterval(()=>void consultarPlanoMobile(),30000);return()=>clearInterval(t);},[identidadePlano,usuarioLogado]);
+
 
   // Equipamento exibido sempre atualizado em relação à lista.
   const equipamentoAtual = equipamentoSelecionado
@@ -530,7 +543,7 @@ function TelaInicial() {
         if (!usarRede) throw new Error('somente cache');
         [registros, historico, contratosRemotos, responsaveisRemotos, sessao] = await Promise.all([
           requisicaoApi<any[]>('/api/equipamentos'), requisicaoApi<Evento[]>('/api/historico'),
-          requisicaoApi<Contrato[]>('/api/contratos'), requisicaoApi<Responsavel[]>('/api/responsaveis'),
+          requisicaoApi<Contrato[]>('/api/contratos').catch(e=>{if(e instanceof ErroApi && e.status===403)return [];throw e;}), requisicaoApi<Responsavel[]>('/api/responsaveis'),
           requisicaoApi<Pick<SessaoApi, 'usuario' | 'instituicao'>>('/api/auth/me'),
         ]);
         if (!aindaValido()) return;
@@ -542,6 +555,7 @@ function TelaInicial() {
         await guardarCache(`responsaveis:${idInstituicao}`, responsaveisRemotos);
         await guardarCache(`sessao:${idInstituicao}`, sessao);
       } catch (erro) {
+        if(usarRede && !ehErroDeConexao(erro)) throw erro;
         const [equipamentosCache, historicoCache, contratosCache, responsaveisCache, sessaoCache] = await Promise.all([
           lerCache<any[]>(`equipamentos:${idInstituicao}`), lerCache<Evento[]>(`historico:${idInstituicao}`),
           lerCache<Contrato[]>(`contratos:${idInstituicao}`), lerCache<Responsavel[]>(`responsaveis:${idInstituicao}`),
@@ -893,6 +907,7 @@ function TelaInicial() {
     sessaoAtiva.current = '';
     credenciaisSegundoPlano.current = null;
     configurarToken(null);
+    setPlanoMobile(null); setMostrarPlanoMobile(false); setErroPlanoMobile('');
     setUsuarioLogado(null);
     setEmailLogado('');
     setNomePerfil('');
@@ -1182,6 +1197,7 @@ function TelaInicial() {
   }
 
   async function salvarContrato() {
+    if(API_CENTRAL_ATIVA && !planoMobile?.assinatura?.contratos){Alert.alert('Recurso indisponível','Seu plano não inclui contratos.');return;}
     if (!isAdmin) { Alert.alert('Acesso restrito', 'Somente o administrador pode criar, editar ou excluir contratos.'); return; }
     if (!banco || !instituicaoId) return;
     const fornecedor = contratoFornecedor.trim(), numero = contratoNumero.trim();
@@ -1608,6 +1624,7 @@ function TelaInicial() {
   async function garantirResponsavel(nome: string): Promise<Responsavel> {
     const existente = responsaveis.find((r) => r.nome.trim().toLowerCase() === nome.trim().toLowerCase());
     if (existente) return existente;
+    if (!isAdmin) throw new Error("Selecione um responsável existente. Somente o administrador pode cadastrar responsáveis.");
     const novo: Responsavel = { id: Crypto.randomUUID(), nome: nome.trim(), email: '', telefone: '', setor: '', unidade: '' };
     if (API_CENTRAL_ATIVA) {
       const resposta = await chamarApiComFila<Responsavel>('POST', '/api/responsaveis', { id: novo.id, nome: novo.nome });
@@ -1637,6 +1654,7 @@ function TelaInicial() {
   }
 
   async function registrarEvento(item: Equipamento, tipoEvento: string, titulo: string, descricao = '') {
+    if (API_CENTRAL_ATIVA && !isAdmin) return; // API registra automaticamente as alterações de equipamentos feitas por membros.
     const eventoBase = { equipamento_id: item.id, hostname: item.hostname, tipo: tipoEvento, titulo, descricao, autor: usuarioLogado ?? 'Usuário', criado_em: new Date().toISOString() };
     let evento: Evento;
     if (API_CENTRAL_ATIVA) {
@@ -1653,6 +1671,7 @@ function TelaInicial() {
   }
 
   async function salvarOcorrencia() {
+    if (!isAdmin) { Alert.alert("Acesso restrito", "Somente o administrador pode registrar ocorrências."); return; }
     if (!equipamentoAtual || !tituloEvento.trim()) {
       Alert.alert('Informe o título', 'Digite um título para a ocorrência ou manutenção.');
       return;
@@ -1676,6 +1695,7 @@ function TelaInicial() {
   }
 
   async function cadastrarEquipamento() {
+    if(API_CENTRAL_ATIVA && !editandoId && planoMobile?.assinatura?.limite_equipamentos != null && Math.max(equipamentos.length,planoMobile.uso.equipamentos)>=planoMobile.assinatura.limite_equipamentos){Alert.alert('Limite do plano','Consulte sua assinatura na Web.');return;}
     if (!banco) {
       Alert.alert('Aguarde', 'O banco de dados ainda está sendo preparado.');
       return;
@@ -1807,6 +1827,7 @@ function TelaInicial() {
   }
 
   function iniciarEdicaoResponsavel() {
+    if (!isAdmin) return;
     const existente = buscarResponsavel(contextoEquipamento ? equipamentoAtual : null, responsavelAlvo);
     setRespNome(existente?.nome ?? responsavelAlvo);
     setRespEmail(existente?.email ?? '');
@@ -1817,6 +1838,7 @@ function TelaInicial() {
   }
 
   async function salvarResponsavel() {
+    if (!isAdmin) return;
     if (!banco || !instituicaoId) return;
     const nome = respNome.trim();
     const email = respEmail.trim().toLowerCase();
@@ -1910,6 +1932,7 @@ function TelaInicial() {
 
   function irPara(item: Exclude<ItemBarra, null>) {
     setMenuAberto(false);
+    if(item==='contratos' && API_CENTRAL_ATIVA && !planoMobile?.assinatura?.contratos){Alert.alert('Recurso indisponível','Seu plano não inclui contratos.');return;}
     if (item === 'leitor') { prepararLeitorQr(); navegarPara('leitor'); return; }
     navegarRaiz(item);
   }
@@ -2051,6 +2074,7 @@ function TelaInicial() {
     {
       titulo: 'CONTA',
       itens: [
+        ...(API_CENTRAL_ATIVA ? [{icone:'arquivo' as NomeIcone,texto:'Minha assinatura',acao:()=>{setMenuAberto(false);setMostrarPlanoMobile(true);void consultarPlanoMobile();},ativo:mostrarPlanoMobile}] : []),
         { icone: 'engrenagem', texto: 'Meu perfil', acao: () => irPara('perfil'), ativo: ['perfil', 'editarPerfil', 'notificacoes', 'sobre'].includes(tela) },
       ],
     },
@@ -2131,6 +2155,20 @@ function TelaInicial() {
         <Text style={e.textoCarregando}>Carregando inventário...</Text>
       </View>
     );
+  }
+
+  if (API_CENTRAL_ATIVA && usuarioLogado && (mostrarPlanoMobile || !planoMobile || planoMobile.identidade!==identidadePlano || !planoMobile.ativa || (!!planoMobile.assinatura?.expira_em && Date.parse(planoMobile.assinatura.expira_em)<=Date.now()))) {
+    const p=planoMobile?.identidade===identidadePlano?planoMobile:null;
+    return <SafeAreaView style={e.loginArea}><ScrollView contentContainerStyle={{padding:24,gap:16}}>
+      <Text style={{fontSize:26,fontWeight:'700',color:cores.azul}}>Minha assinatura</Text>
+      <Text style={{color:cores.azul,fontSize:20}}>{p?.assinatura?.nome || 'Validação necessária'}</Text>
+      <Text style={{color:cores.azul}}>{p?.ativa?'Assinatura ativa':'Acesso restrito — consulte sua assinatura na Web.'}</Text>
+      {p?.assinatura && <><Text style={{color:cores.azul}}>Equipamentos: {p.uso.equipamentos} / {p.assinatura.limite_equipamentos ?? 'Sem limite'}</Text><Text style={{color:cores.azul}}>Usuários: {p.uso.usuarios} / {p.assinatura.limite_usuarios ?? 'Sem limite'}</Text><Text style={{color:cores.azul}}>Vencimento: {p.assinatura.expira_em?new Date(p.assinatura.expira_em).toLocaleDateString('pt-BR'):'Sem vencimento'}</Text></>}
+      {!!erroPlanoMobile && <Text style={{color:cores.azul}}>{erroPlanoMobile}</Text>}
+      <Botao texto="Consultar novamente" aoPressionar={()=>void consultarPlanoMobile()}/>
+      {p?.ativa && <Botao texto="Voltar" aoPressionar={()=>setMostrarPlanoMobile(false)}/>}
+      <Botao texto="Sair" aoPressionar={sairUsuario}/>
+    </ScrollView></SafeAreaView>;
   }
 
   if (tela === 'login') {
@@ -2653,7 +2691,7 @@ function TelaInicial() {
         />
         <Seletor
           rotulo="Responsável" valor={semResponsavelPorStatus ? SEM_RESPONSAVEL : responsavelEscolhido}
-          opcoes={[SEM_RESPONSAVEL, ...nomesResponsaveis, NOVO_RESPONSAVEL]} placeholder="Sem responsável"
+          opcoes={[SEM_RESPONSAVEL, ...nomesResponsaveis, ...(isAdmin ? [NOVO_RESPONSAVEL] : [])]} placeholder="Sem responsável"
           desabilitado={semResponsavelPorStatus} aoEscolher={escolherResponsavelForm}
           ajuda={semResponsavelPorStatus ? 'Equipamentos disponíveis em estoque ou baixados ficam sem responsável.' : undefined}
         />
@@ -2971,7 +3009,7 @@ function TelaInicial() {
             ))}
           </>
         )}
-        <Botao texto="Editar responsável" tipo="secundario" aoPressionar={iniciarEdicaoResponsavel} />
+        {isAdmin && <Botao texto="Editar responsável" tipo="secundario" aoPressionar={iniciarEdicaoResponsavel} />}
       </>,
     );
   }
@@ -3023,7 +3061,7 @@ function TelaInicial() {
           ))}
         </View>
       ),
-      { rodape: equipamentoAtual ? <View style={e.rodapeFixo}><Botao texto="Registrar ocorrência" aoPressionar={() => { setTituloEvento(''); setDescricaoEvento(''); setTipoOcorrencia('manutencao'); navegarPara('ocorrencia'); }} /></View> : undefined },
+      { rodape: equipamentoAtual && isAdmin ? <View style={e.rodapeFixo}><Botao texto="Registrar ocorrência" aoPressionar={() => { setTituloEvento(''); setDescricaoEvento(''); setTipoOcorrencia('manutencao'); navegarPara('ocorrencia'); }} /></View> : undefined },
     );
   }
 
@@ -3046,6 +3084,10 @@ function TelaInicial() {
 
   // ---------- perfil e conta ----------
 
+  if (tela === 'lixeira') {
+    return moldura(<Cabecalho titulo="Lixeira" aoVoltar={() => voltarTela()} />, isAdmin && API_CENTRAL_ATIVA ? <LixeiraMobile key={instituicaoId} aoRestaurar={() => carregarDadosInstituicao(instituicaoId)} /> : <Text style={e.ajuda}>Disponível para administradores no modo central.</Text>);
+  }
+
   if (tela === 'perfil') {
     const linhas: Array<{ icone: NomeIcone; texto: string; acao: () => void; perigo?: boolean }> = [
       { icone: 'editar', texto: 'Editar perfil', acao: () => navegarPara('editarPerfil') },
@@ -3054,6 +3096,7 @@ function TelaInicial() {
       { icone: 'lua', texto: `Aparência: ${modo === 'sistema' ? 'automática' : modo === 'escuro' ? 'escura' : 'clara'}`, acao: () => setTemaAberto(true) },
       ...(tipoInstituicaoAtual === 'profissional' ? [{ icone: 'usuarios' as NomeIcone, texto: 'Minha equipe', acao: () => navegarPara('equipe') }] : [{ icone: 'usuarios' as NomeIcone, texto: 'Entrar em uma equipe', acao: () => { setCodigoEntrarEquipe(''); navegarPara('entrarEquipe'); } }]),
       { icone: 'baixar', texto: 'Relatórios e exportações', acao: () => navegarPara('relatorios') },
+      ...(isAdmin && API_CENTRAL_ATIVA ? [{ icone: 'lixeira' as NomeIcone, texto: 'Lixeira', acao: () => navegarPara('lixeira') }] : []),
       { icone: 'info', texto: 'Sobre o TechTag', acao: () => navegarPara('sobre') },
       { icone: 'sair', texto: 'Sair', acao: confirmarSaida, perigo: true },
     ];

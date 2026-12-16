@@ -35,3 +35,17 @@ services:
         sync: false
       - key: EMAILJS_PRIVATE_KEY
         sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SECRET_KEY
+        sync: false
+      - key: SUPABASE_STORAGE_BUCKET
+        value: contratos
+      - key: SUPER_ADMIN_USER_ID
+        sync: false
+      - key: ASAAS_SANDBOX_ENABLED
+        value: "false"
+      - key: ASAAS_API_KEY
+        sync: false
+      - key: ASAAS_WEBHOOK_TOKEN
+        sync: false

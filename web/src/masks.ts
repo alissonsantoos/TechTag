@@ -1,0 +1,5 @@
+export function documentMask(value:string){const d=value.replace(/\D/g,'').slice(0,14);return d.length<=11?d.replace(/^(\d{3})(\d)/,'$1.$2').replace(/^(\d{3}\.\d{3})(\d)/,'$1.$2').replace(/(\.\d{3})(\d{1,2})$/,'$1-$2'):d.replace(/^(\d{2})(\d)/,'$1.$2').replace(/^(\d{2}\.\d{3})(\d)/,'$1.$2').replace(/(\.\d{3})(\d)/,'$1/$2').replace(/(\/\d{4})(\d)/,'$1-$2')}
+export function dateMask(v:string){return v.replace(/\D/g,'').slice(0,8).replace(/^(\d{2})(\d)/,'$1/$2').replace(/^(\d{2}\/\d{2})(\d)/,'$1/$2')}
+export function dateISO(v:string){if(!/^\d{2}\/\d{2}\/\d{4}$/.test(v))return '';const iso=v.split('/').reverse().join('-');const d=new Date(iso+'T00:00:00Z');return !isNaN(d.getTime())&&d.toISOString().slice(0,10)===iso&&iso.slice(0,4)!=='0000'?iso:''}
+export function dateBR(v:string){return /^\d{4}-\d{2}-\d{2}/.test(v)?v.slice(0,10).split('-').reverse().join('/'):v}
+export function phoneMask(v:string){const d=v.replace(/\D/g,'').slice(0,11);return d.length<=2?d:'('+d.slice(0,2)+') '+d.slice(2).replace(d.length===11?/^(\d{5})(\d)/:/^(\d{4})(\d)/,'$1-$2')}

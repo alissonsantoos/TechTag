@@ -1,0 +1,10 @@
+BEGIN;
+ALTER TABLE saas_checkout ADD COLUMN IF NOT EXISTS valor_centavos integer;
+ALTER TABLE saas_checkout ADD COLUMN IF NOT EXISTS plano_anterior text;
+UPDATE saas_checkout s SET valor_centavos=p.preco_centavos FROM planos p WHERE p.codigo=s.plano_codigo AND s.valor_centavos IS NULL;
+UPDATE saas_checkout s SET plano_anterior=a.plano_codigo FROM assinaturas a WHERE a.instituicao_id=s.instituicao_id AND s.plano_anterior IS NULL;
+CREATE TABLE IF NOT EXISTS saas_pagamentos(pagamento_id text PRIMARY KEY,instituicao_id uuid NOT NULL REFERENCES instituicoes(id),plano_codigo text NOT NULL,valor_centavos integer NOT NULL,confirmado_em timestamptz NOT NULL DEFAULT now());
+ALTER TABLE saas_pagamentos ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON saas_pagamentos FROM PUBLIC;
+UPDATE saas_solicitacoes SET status='encerrada' WHERE status='pendente';
+COMMIT;

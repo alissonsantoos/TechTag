@@ -1,0 +1,14 @@
+import {useEffect,useState} from 'react';
+import {api,base,type Sessao} from './api';
+import {confirmar} from './Confirm';
+type Attachment={id:string;nome:string;categoria:string;tamanho:number;autor:string;criado_em:string};
+export function ContractAttachments({session,id}:{session:Sessao;id:string}){
+ const path='/api/contratos/'+encodeURIComponent(id)+'/documentos';
+ const [rows,R]=useState<Attachment[]>([]),[category,C]=useState('Aditivo'),[query,Q]=useState(''),[busy,B]=useState(false),[error,E]=useState('');
+ async function load(){R(await api<Attachment[]>(path,session.token))}
+ async function run(fn:()=>Promise<void>){B(true);E('');try{await fn()}catch(e){E(e instanceof Error?e.message:String(e))}finally{B(false)}}
+ useEffect(()=>{void run(load)},[id,session.token]);
+ async function upload(f:File){if(f.size>10*1024*1024)throw Error('Limite de 10 MB por PDF.');const r=await fetch(base+path+'?categoria='+encodeURIComponent(category),{method:'POST',headers:{Authorization:'Bearer '+session.token,'Content-Type':'application/pdf','X-File-Name':encodeURIComponent(f.name)},body:f});if(!r.ok)throw Error((await r.json().catch(()=>null))?.erro||'Falha ao anexar');await load()}
+ async function download(a:Attachment){const r=await fetch(base+path+'/'+a.id,{headers:{Authorization:'Bearer '+session.token}});if(!r.ok)throw Error('Falha ao baixar PDF.');const url=URL.createObjectURL(await r.blob());const link=document.createElement('a');link.href=url;link.download=a.nome;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
+ return <section className="contract-attachments"><h3>Anexos adicionais ({rows.length})</h3><p>Organize aditivos, notas fiscais e termos sem substituir o PDF principal.</p>{error&&<p role="alert">{error}</p>}<label>Pesquisar anexos<input value={query} onChange={e=>Q(e.target.value)}/></label><label>Categoria<select value={category} onChange={e=>C(e.target.value)}>{['Contrato','Aditivo','Nota fiscal','Termo','Comprovante','Outro'].map(c=><option key={c}>{c}</option>)}</select></label><label>Adicionar PDF<input disabled={busy} type="file" accept="application/pdf,.pdf" onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void run(()=>upload(f))}}/></label>{busy&&<p role="status">Processando anexos…</p>}{rows.filter(a=>(a.nome+' '+a.categoria).toLowerCase().includes(query.toLowerCase())).map(a=><article key={a.id} className="attachment-row"><strong>{a.nome}</strong><small>{a.categoria} · {(a.tamanho/1048576).toFixed(2)} MB · {a.autor} · {new Date(a.criado_em).toLocaleDateString('pt-BR')}</small><div className="actions"><button disabled={busy} onClick={()=>void run(()=>download(a))}>Baixar</button><button disabled={busy} onClick={()=>void run(async()=>{if(await confirmar('Remover este anexo?')){await api(path+'/'+a.id,session.token,undefined,'DELETE');await load()}})}>Remover</button></div></article>)}</section>
+}
