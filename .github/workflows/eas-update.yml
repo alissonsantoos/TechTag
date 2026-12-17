@@ -3,9 +3,20 @@ name: TechTag Mobile Update
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'app/**'
+      - 'src/**'
+      - 'assets/**'
 
 permissions:
   contents: read
+
+concurrency:
+  group: techtag-production-update
+  cancel-in-progress: false
 
 jobs:
   update:
@@ -14,6 +25,17 @@ jobs:
     steps:
       - name: Baixar projeto
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verificar alteracoes nativas
+        if: github.event_name == 'push'
+        run: |
+          if git diff --name-only "${{ github.event.before }}" "${{ github.sha }}" | grep -Eq '^(package\.json|package-lock\.json|app\.json|app\.config\..*|eas\.json|android/|ios/|plugins/)'; then
+            echo "Alteracoes potencialmente nativas detectadas."
+            echo "Verifique a compatibilidade antes de publicar."
+            exit 1
+          fi
 
       - name: Configurar Node.js
         uses: actions/setup-node@v4
@@ -32,6 +54,9 @@ jobs:
 
       - name: Verificar projeto
         run: npx expo-doctor
+
+      - name: Verificar TypeScript
+        run: npx tsc --noEmit
 
       - name: Publicar atualizacao Android
         run: |
