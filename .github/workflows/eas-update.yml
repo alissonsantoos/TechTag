@@ -1,0 +1,43 @@
+
+name: TechTag Mobile Update
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Baixar projeto
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Configurar Expo
+        uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Verificar projeto
+        run: npx expo-doctor
+
+      - name: Publicar atualizacao Android
+        run: |
+          eas update \
+            --channel production \
+            --environment production \
+            --platform android \
+            --message "TechTag - ${{ github.sha }}" \
+            --non-interactive
