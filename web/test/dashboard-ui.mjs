@@ -1,0 +1,82 @@
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {mkdir} from 'node:fs/promises';
+import {setTimeout as delay} from 'node:timers/promises';
+import {chromium} from 'playwright';
+
+const root='http://127.0.0.1:4173';
+const serve=spawn(process.execPath,['node_modules/vite/bin/vite.js','preview','--host','127.0.0.1','--port','4173','--strictPort'],{stdio:'inherit'});
+let browser;
+const data=[
+  {id:'1',hostname:'NOTE-001',status:'em_uso',tipo_equipamento:'Notebook',tipo:'Proprio'},
+  {id:'2',hostname:'NOTE-002',status:'em_uso',tipo_equipamento:'Notebook',tipo:'Proprio'},
+  {id:'3',hostname:'PC-003',status:'estoque',tipo_equipamento:'Desktop',tipo:'Proprio'},
+  {id:'4',hostname:'PC-004',status:'manutencao',tipo_equipamento:'Desktop',tipo:'Proprio'},
+  {id:'5',hostname:'MON-005',status:'baixado',tipo_equipamento:'Monitor',tipo:'Proprio'}
+];
+const summary={manutencoes_abertas:1,licencas_alerta:2,garantias_alerta:3,termos_pendentes:1,atrasados:2,aquisicoes_centavos:'245000',manutencao_centavos:'18000',localizacoes:[{localizacao:'Laboratório 01',total:3},{localizacao:'Administração',total:2}]};
+try{
+ for(let i=0;i<50;i++){try{if((await fetch(root)).ok)break}catch{}if(i===49)throw Error('Preview não iniciou');await delay(100)}
+ await mkdir('test-output',{recursive:true});
+ browser=await chromium.launch({headless:true});
+ async function login(role,rows,contracts,width=1440){
+  const page=await browser.newPage({viewport:{width,height:1000}});
+  const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.route('**/api/**',async route=>{
+   const path=new URL(route.request().url()).pathname;
+   let body=[];
+   if(path==='/api/auth/login')body={token:'simulado',usuario:{id:role,nome:'Usuário de teste',email:'ci@example.com',papel:role},instituicao:{id:'demo',nome:'Instituição de teste',tipo:'profissional'}};
+   else if(path==='/api/saas/assinatura')body={ativa:true,assinatura:{codigo:'professional',contratos:contracts,documentos:contracts}};
+   else if(path==='/api/platform/access')body={allowed:false};
+   else if(path==='/api/equipamentos')body=rows;
+   else if(path==='/api/operacoes/resumo')body=summary;
+   else if(path==='/api/operacoes/catalogo')body={itens:[],mais:false};
+   else if(path==='/api/operacoes')body={itens:[],mais:false};
+   await route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type','Access-Control-Allow-Methods':'GET,POST,PATCH,OPTIONS'},body:JSON.stringify(body)});
+  });
+  await page.goto(root);
+  await page.getByLabel('E-mail',{exact:true}).fill('ci@example.com');
+  await page.locator('input[type=password]').fill('senha12345');
+  await page.getByRole('button',{name:'Entrar',exact:true}).click();
+  await page.getByRole('heading',{name:'Situação dos ativos'}).waitFor();
+  return {page,errors};
+ }
+ const {page,errors}=await login('admin',data,true);
+ await page.getByRole('heading',{name:'Ativos por categoria'}).waitFor();
+ await page.locator('.chart-category-list').getByText('Notebook',{exact:true}).waitFor();
+ assert.match(await page.locator('.chart-donut-center').innerText(),/5/);
+ assert.match(await page.locator('.chart-legend').innerText(),/Baixados\s+1\s+20%/);
+ assert.match(await page.locator('.chart-category-list').innerText(),/Notebook\s+2/);
+ assert.equal(await page.getByText('Onde deseja trabalhar?').count(),0);
+ assert.equal(await page.getByRole('heading',{name:'Indicadores operacionais'}).count(),0);
+ await page.screenshot({path:'test-output/dashboard.png',fullPage:true});
+ await page.getByRole('button',{name:'Gestão operacional',exact:true}).click();
+ await page.getByRole('heading',{name:'Ativos e patrimônio'}).waitFor();
+ assert.equal(await page.getByRole('heading',{name:'Indicadores operacionais'}).count(),0);
+ await page.screenshot({path:'test-output/gestao.png',fullPage:true});
+ await page.getByRole('button',{name:'Indicadores',exact:true}).click();
+ await page.getByText('Prazos em atraso',{exact:true}).waitFor();
+ assert.equal(await page.getByRole('heading',{name:'Contratos e documentos'}).count(),0);
+ assert.match(await page.locator('.op-costs').innerText(),/2\.450,00/);
+ await page.screenshot({path:'test-output/indicadores.png',fullPage:true});
+ await page.getByRole('button',{name:'Abrir módulo: Manutenções abertas'}).click();
+ await page.getByText('Ainda não há registros',{exact:true}).waitFor();
+ await page.getByRole('button',{name:'Novo registro',exact:true}).click();
+ await page.getByRole('form',{name:'Novo registro'}).waitFor();
+ assert.ok(await page.getByLabel('Título',{exact:true}).isVisible());
+ await page.screenshot({path:'test-output/manutencao.png',fullPage:true});
+ assert.deepEqual(errors,[]);
+ await page.close();
+ const member=await login('membro',[],false,390);
+ await member.page.getByText('Nenhum equipamento cadastrado.',{exact:true}).waitFor();
+ await member.page.getByRole('button',{name:'Abrir menu'}).click();
+ await member.page.getByRole('button',{name:'Gestão operacional',exact:true}).click();
+ await member.page.getByRole('heading',{name:'Ativos e patrimônio'}).waitFor();
+ assert.equal(await member.page.getByRole('button',{name:'Indicadores',exact:true}).count(),0);
+ assert.match(await member.page.locator('.op-link-locked').innerText(),/Não incluído no plano atual/);
+ assert.ok(await member.page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),'A página de gestão deve caber na largura móvel');
+ await member.page.screenshot({path:'test-output/gestao-mobile.png',fullPage:true});
+ assert.deepEqual(member.errors,[]);
+ await member.page.close();
+ console.log('Web UI validada: gráficos, indicadores separados, navegação, formulário, permissões e largura móvel.');
+}finally{if(browser)await browser.close();serve.kill()}
