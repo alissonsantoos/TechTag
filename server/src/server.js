@@ -292,7 +292,9 @@ const LIMITES_CAMPOS = {
   responsaveis: { nome: 80, email: 100, telefone: 20, setor: 40, unidade: 40 },
   historico: { hostname: 30, tipo: 20, titulo: 60, descricao: 300, autor: 80 },
 };
+const TIPOS_CONTRATO = ["locacao","prestacao_servicos","manutencao","licenciamento","comodato","compra","suporte","outros"];
 function validarLimites(resource, data) {
+  if(resource==='contratos'&&data.tipo_contrato!==undefined&&!TIPOS_CONTRATO.includes(data.tipo_contrato))return 'Tipo de contrato inválido.';
   for (const campo of ['data_inicio','data_vencimento','vencimento']) {
     const v=data[campo]; if(v==null||v==='')continue;
     if(typeof v!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(v))return `Data inválida: ${campo}.`;
@@ -313,8 +315,8 @@ function validarLimites(resource, data) {
 /** O contrato informado precisa existir na instituição do usuário. */
 async function validarContratoDaInstituicao(m, req) {
   if (!m.contrato_id) return null;
-  const c = await pool.query('SELECT 1 FROM contratos WHERE id=$1 AND instituicao_id=$2 AND excluido_em IS NULL', [m.contrato_id, req.user.instituicao_id]);
-  return c.rowCount ? null : 'Contrato não encontrado nesta instituição.';
+  const c = await pool.query("SELECT 1 FROM contratos WHERE id=$1 AND instituicao_id=$2 AND excluido_em IS NULL AND tipo_contrato='locacao'", [m.contrato_id, req.user.instituicao_id]);
+  return c.rowCount ? null : 'Selecione um contrato de locação válido nesta instituição.';
 }
 const resources = {
   equipamentos: {
@@ -339,7 +341,7 @@ const resources = {
     required: ['hostname', 'tipo'],
     adminDelete: true
   },
-  contratos: { fields: ['fornecedor', 'numero', 'data_inicio', 'data_vencimento', 'observacoes'], required: ['fornecedor', 'numero', 'data_inicio', 'data_vencimento'], adminDelete: true },
+  contratos: { fields: ['tipo_contrato','fornecedor', 'numero', 'data_inicio', 'data_vencimento', 'observacoes'], required: ['fornecedor', 'numero', 'data_inicio', 'data_vencimento'], adminDelete: true },
   responsaveis: { fields: ['nome', 'email', 'telefone', 'setor', 'unidade'], required: ['nome'], adminDelete: true },
   historico: { fields: ['equipamento_id', 'hostname', 'tipo', 'titulo', 'descricao', 'autor', 'criado_em'], required: ['equipamento_id', 'hostname', 'tipo', 'titulo', 'autor'], adminDelete: true }
 };
@@ -354,6 +356,7 @@ installCheckout(app,pool,auth,asyncRoute);
 await pool.query(await readFile(new URL("../sql/migrations/002_platform.sql", import.meta.url), "utf8"));
 installPlatform(app,pool,auth,asyncRoute);
 await pool.query(await readFile(new URL('../sql/migrations/006_operations.sql',import.meta.url),'utf8'));
+await pool.query(await readFile(new URL('../sql/migrations/007_contract_types.sql',import.meta.url),'utf8'));
 installOperations(app,pool,auth,asyncRoute);
 app.get('/api/lixeira', auth, admin, asyncRoute(async (req,res)=>{
   const plano=await assinatura(pool,req.user.instituicao_id);
@@ -454,7 +457,7 @@ app.post('/api/equipamentos/importacao', auth, asyncRoute(async (req,res)=>{
     const data=Object.fromEntries(Object.entries(row.data).filter(([k])=>resources.equipamentos.fields.includes(k)&&k!=='responsavel_id'));
     if(typeof data.hostname!=='string'||!data.hostname.trim())throw Error('Hostname obrigatório.');
     if(Object.entries(data).some(([k,v])=>k==='monitores'? !Array.isArray(v)||v.some(x=>typeof x!=='string'):v!==null&&typeof v!=='string'))throw Error('Campos inválidos.');
-    if(data.contrato_id){if(!a.contratos||!z.string().uuid().safeParse(data.contrato_id).success||!(await c.query('SELECT 1 FROM contratos WHERE id=$1 AND instituicao_id=$2 AND excluido_em IS NULL',[data.contrato_id,tenant])).rowCount)throw Error('Contrato inválido ou não incluído no plano.');}
+    if(data.contrato_id){if(!a.contratos||!z.string().uuid().safeParse(data.contrato_id).success||!(await c.query("SELECT 1 FROM contratos WHERE id=$1 AND instituicao_id=$2 AND excluido_em IS NULL AND tipo_contrato='locacao'",[data.contrato_id,tenant])).rowCount)throw Error('Contrato inválido ou não incluído no plano.');}
     const matches=(await c.query('SELECT * FROM equipamentos WHERE instituicao_id=$1 AND excluido_em IS NULL AND lower(trim(hostname))=lower(trim($2)) LIMIT 2',[tenant,data.hostname])).rows;
     const replay=(await c.query('SELECT id FROM equipamentos WHERE id=$1 AND instituicao_id=$2 AND excluido_em IS NULL',[row.id,tenant])).rowCount;
     if(replay){results.push({id:row.id,result:'Importado'});await c.query('RELEASE SAVEPOINT import_row');continue;}
@@ -517,7 +520,7 @@ app.post('/api/equipe/entrar', auth, asyncRoute(async (req, res) => {
     });
   } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
 }));
-app.use((err, req, res, _next) => { if (err instanceof z.ZodError) { const sen = err.issues.find(i => ['senha', 'novaSenha', 'senhaAtual', 'codigo', 'email'].includes(String(i.path[0]))); if (sen) return res.status(400).json({ erro: sen.message, detalhes: err.issues.map(i => ({ campo: i.path.join('.'), mensagem: i.message })) }); } if (err instanceof z.ZodError) return res.status(400).json({ erro: 'Dados inválidos.', detalhes: err.issues.map(i => ({ campo: i.path.join('.'), mensagem: i.message })) }); if (err.code === 'P0001' && err.message.startsWith('SAAS_')) return res.status(403).json({erro:err.message==='SAAS_LIMITE'?'Limite do plano atingido.':'Assinatura inativa.'}); if (err.code === '23505') return res.status(409).json({ erro: 'Já existe um registro com esses dados únicos.' }); if (err.code === '23503') return res.status(400).json({ erro: 'Uma referência relacionada não existe ou pertence a outra instituição.' }); console.error('API error', err); res.status(500).json({ erro: 'Erro interno. Consulte os logs do servidor.' }); });
+app.use((err, req, res, _next) => { if (err instanceof z.ZodError) { const sen = err.issues.find(i => ['senha', 'novaSenha', 'senhaAtual', 'codigo', 'email'].includes(String(i.path[0]))); if (sen) return res.status(400).json({ erro: sen.message, detalhes: err.issues.map(i => ({ campo: i.path.join('.'), mensagem: i.message })) }); } if (err instanceof z.ZodError) return res.status(400).json({ erro: 'Dados inválidos.', detalhes: err.issues.map(i => ({ campo: i.path.join('.'), mensagem: i.message })) }); if (err.code === 'P0001' && err.message.startsWith('SAAS_')) return res.status(403).json({erro:err.message==='SAAS_LIMITE'?'Limite do plano atingido.':'Assinatura inativa.'}); if (err.code === 'P0001' && err.message==='CONTRATO_LOCACAO_VINCULADO') return res.status(409).json({erro:'Este contrato está vinculado a equipamentos locados e deve continuar como locação.'}); if (err.code === 'P0001' && err.message==='CONTRATO_NAO_LOCACAO') return res.status(400).json({erro:'O equipamento locado precisa de um contrato do tipo locação.'}); if (err.code === '23505') return res.status(409).json({ erro: 'Já existe um registro com esses dados únicos.' }); if (err.code === '23503') return res.status(400).json({ erro: 'Uma referência relacionada não existe ou pertence a outra instituição.' }); console.error('API error', err); res.status(500).json({ erro: 'Erro interno. Consulte os logs do servidor.' }); });
 // Reconciliacao periodica de cobrancas pendentes; webhook continua sendo o caminho principal.
 let reconciliando=false;
 async function reconciliar(){if(reconciliando||process.env.ASAAS_SANDBOX_ENABLED!=='true'||!process.env.ASAAS_API_KEY)return;reconciliando=true;try{const {rows}=await pool.query('SELECT instituicao_id FROM saas_checkout WHERE pagamento_id IS NOT NULL ORDER BY criado_em LIMIT 100');for(const r of rows){try{await confirm(pool,r.instituicao_id);}catch(e){console.warn('Falha na reconciliacao de pagamento',r.instituicao_id);}}}catch(e){console.warn('Falha na consulta de cobrancas pendentes');}finally{reconciliando=false;}}

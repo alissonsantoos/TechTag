@@ -5,7 +5,7 @@ async function validarBanco(conexao: SQLite.SQLiteDatabase) {
   const consultas = [
     'SELECT id, hostname, tipo_equipamento, patrimonio, marca, modelo, contrato_id, responsavel_id, numero_serie_desktop, responsavel, tipo, status, vencimento, monitores, localizacao, empresa_locadora, instituicao_id FROM equipamentos LIMIT 1;',
     'SELECT id, equipamento_id, hostname, tipo, titulo, descricao, autor, criado_em, instituicao_id FROM historico LIMIT 1;',
-    'SELECT id, fornecedor, numero, data_inicio, data_vencimento, observacoes, instituicao_id FROM contratos LIMIT 1;',
+    'SELECT id, fornecedor, numero, data_inicio, data_vencimento, observacoes, tipo_contrato, instituicao_id FROM contratos LIMIT 1;',
     'SELECT id, nome, email, salt, senha_hash, instituicao_id, papel FROM usuarios LIMIT 1;',
     'SELECT id, nome, tipo, limite, codigo_convite FROM instituicoes LIMIT 1;',
     'SELECT email, salt, senha_hash, sessao FROM autenticacao_offline LIMIT 1;',
@@ -98,6 +98,7 @@ export function abrirBancoUmaVez(): Promise<SQLite.SQLiteDatabase> {
           );
           CREATE TABLE IF NOT EXISTS contratos (
             id TEXT PRIMARY KEY NOT NULL,
+            tipo_contrato TEXT NOT NULL DEFAULT 'locacao',
             instituicao_id TEXT NOT NULL DEFAULT '',
             fornecedor TEXT NOT NULL DEFAULT '',
             numero TEXT NOT NULL DEFAULT '',
@@ -125,7 +126,7 @@ export function abrirBancoUmaVez(): Promise<SQLite.SQLiteDatabase> {
           usuarios: [['nome', "TEXT NOT NULL DEFAULT ''"], ['email', "TEXT NOT NULL DEFAULT ''"], ['salt', "TEXT NOT NULL DEFAULT ''"], ['senha_hash', "TEXT NOT NULL DEFAULT ''"], ['criado_em', "TEXT NOT NULL DEFAULT ''"], ['instituicao_id', 'TEXT'], ['papel', "TEXT NOT NULL DEFAULT 'admin'"], ['recuperacao_salt', "TEXT NOT NULL DEFAULT ''"], ['recuperacao_hash', "TEXT NOT NULL DEFAULT ''"], ['recuperacao_expira', 'INTEGER NOT NULL DEFAULT 0'], ['recuperacao_tentativas', 'INTEGER NOT NULL DEFAULT 0']],
           equipamentos: [['hostname', "TEXT NOT NULL DEFAULT ''"], ['numero_serie_desktop', "TEXT NOT NULL DEFAULT ''"], ['responsavel', "TEXT NOT NULL DEFAULT ''"], ['tipo', "TEXT NOT NULL DEFAULT 'Proprio'"], ['vencimento', "TEXT NOT NULL DEFAULT ''"], ['localizacao', "TEXT NOT NULL DEFAULT ''"], ['empresa_locadora', "TEXT NOT NULL DEFAULT ''"], ['monitores', "TEXT NOT NULL DEFAULT '[]'"], ['instituicao_id', 'TEXT'], ['patrimonio', "TEXT DEFAULT ''"], ['marca', "TEXT DEFAULT ''"], ['modelo', "TEXT DEFAULT ''"], ['tipo_equipamento', "TEXT DEFAULT 'Desktop'"], ['serie', "TEXT DEFAULT ''"], ['status', "TEXT NOT NULL DEFAULT 'em_uso'"], ['contrato_id', 'TEXT'], ['responsavel_id', 'TEXT'], ['criado_em', "TEXT NOT NULL DEFAULT ''"], ['atualizado_em', "TEXT NOT NULL DEFAULT ''"]],
           historico: [['equipamento_id', "TEXT NOT NULL DEFAULT ''"], ['hostname', "TEXT NOT NULL DEFAULT ''"], ['tipo', "TEXT NOT NULL DEFAULT ''"], ['titulo', "TEXT NOT NULL DEFAULT ''"], ['descricao', "TEXT NOT NULL DEFAULT ''"], ['autor', "TEXT NOT NULL DEFAULT ''"], ['criado_em', "TEXT NOT NULL DEFAULT ''"], ['instituicao_id', 'TEXT']],
-          contratos: [['instituicao_id', "TEXT NOT NULL DEFAULT ''"], ['fornecedor', "TEXT NOT NULL DEFAULT ''"], ['numero', "TEXT NOT NULL DEFAULT ''"], ['data_inicio', "TEXT NOT NULL DEFAULT ''"], ['data_vencimento', "TEXT NOT NULL DEFAULT ''"], ['observacoes', "TEXT NOT NULL DEFAULT ''"]],
+          contratos: [['tipo_contrato', "TEXT NOT NULL DEFAULT 'locacao'"], ['instituicao_id', "TEXT NOT NULL DEFAULT ''"], ['fornecedor', "TEXT NOT NULL DEFAULT ''"], ['numero', "TEXT NOT NULL DEFAULT ''"], ['data_inicio', "TEXT NOT NULL DEFAULT ''"], ['data_vencimento', "TEXT NOT NULL DEFAULT ''"], ['observacoes', "TEXT NOT NULL DEFAULT ''"]],
           responsaveis: [['instituicao_id', "TEXT NOT NULL DEFAULT ''"], ['nome', "TEXT NOT NULL DEFAULT ''"], ['email', "TEXT NOT NULL DEFAULT ''"], ['telefone', "TEXT NOT NULL DEFAULT ''"], ['setor', "TEXT NOT NULL DEFAULT ''"], ['unidade', "TEXT NOT NULL DEFAULT ''"]],
         };
 

@@ -1,3 +1,4 @@
+import type {TipoContrato} from '../shared/contracts';
 export type Equipamento = {
   id: string;
   hostname: string;
@@ -25,7 +26,7 @@ export type Tela =
   | 'perfil' | 'editarPerfil' | 'notificacoes' | 'sobre'
   | 'equipe' | 'entrarEquipe' | 'relatorios' | 'lixeira';
 
-export type Contrato = { id: string; fornecedor: string; numero: string; data_inicio: string; data_vencimento: string; observacoes: string };
+export type Contrato = { id: string; tipo_contrato?: TipoContrato; fornecedor: string; numero: string; data_inicio: string; data_vencimento: string; observacoes: string };
 export type Responsavel = { id: string; nome: string; email: string; telefone: string; setor: string; unidade: string };
 export type MembroEquipe = { id: string; nome: string; email: string; papel: 'admin' | 'membro' };
 export type Evento = { id: string; equipamento_id: string; hostname: string; tipo: string; titulo: string; descricao: string; autor: string; criado_em: string };
