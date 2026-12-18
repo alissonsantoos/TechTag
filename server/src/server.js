@@ -1,3 +1,4 @@
+import {identifyInventoryImport} from './inventory-import.js';
 import {installOperations} from './operations.js';
 import {installCheckout,confirm} from './checkout.js';
 import { installPlatform } from './platform.js';
@@ -467,6 +468,8 @@ app.delete(anexosPath+'/:anexo',...docGuard,asyncRoute(async(req,res)=>{
 }));
 // Importação em lotes: uma transação por lote, com isolamento por instituição.
 app.post('/api/equipamentos/importacao', auth, asyncRoute(async (req,res)=>{
+ const inventoryMode=req.query.modo==='inventario';
+ if(inventoryMode&&req.user.papel!=='admin')return res.status(403).json({erro:'Somente administradores podem importar o inventário.'});
  const rows=z.array(z.object({id:z.string().uuid(),data:z.record(z.any()),atualizar:z.boolean().optional()})).min(1).max(100).parse(req.body);
  const c=await pool.connect(), results=[]; const tenant=req.user.instituicao_id;
  try {
@@ -480,12 +483,26 @@ app.post('/api/equipamentos/importacao', auth, asyncRoute(async (req,res)=>{
     const data=Object.fromEntries(Object.entries(row.data).filter(([k])=>resources.equipamentos.fields.includes(k)&&k!=='responsavel_id'));
     if(typeof data.hostname!=='string'||!data.hostname.trim())throw Error('Hostname obrigatório.');
     if(Object.entries(data).some(([k,v])=>k==='monitores'? !Array.isArray(v)||v.some(x=>typeof x!=='string'):v!==null&&typeof v!=='string'))throw Error('Campos inválidos.');
+    if(inventoryMode){
+     data.hostname=data.hostname.trim();
+     for(const key of ['patrimonio','serie','numero_serie_desktop'])if(typeof data[key]==='string')data[key]=data[key].trim();
+     const found=await identifyInventoryImport(c,tenant,data);
+     if(found){await c.query('RELEASE SAVEPOINT import_row');results.push({id:row.id,...found});continue;}
+     if(!data.tipo_equipamento||!data.status)throw Error('Informe categoria e situação.');
+     if(data.tipo==='Proprio'){data.contrato_id=null;data.empresa_locadora='';data.vencimento=null;}
+     if(data.tipo==='Locado'&&data.contrato_id){
+      if(!a.contratos||!z.string().uuid().safeParse(data.contrato_id).success)throw Error('Contrato inválido ou não incluído no plano.');
+      const contract=(await c.query("SELECT fornecedor,data_vencimento::text AS vencimento FROM contratos WHERE id=$1 AND instituicao_id=$2 AND excluido_em IS NULL AND tipo_contrato='locacao'",[data.contrato_id,tenant])).rows[0];
+      if(!contract)throw Error('Contrato de locação inválido.');
+      data.empresa_locadora=contract.fornecedor;data.vencimento=contract.vencimento;
+     }
+    }
     if(data.contrato_id){if(!a.contratos||!z.string().uuid().safeParse(data.contrato_id).success||!(await c.query("SELECT 1 FROM contratos WHERE id=$1 AND instituicao_id=$2 AND excluido_em IS NULL AND tipo_contrato='locacao'",[data.contrato_id,tenant])).rowCount)throw Error('Contrato inválido ou não incluído no plano.');}
     const matches=(await c.query('SELECT * FROM equipamentos WHERE instituicao_id=$1 AND excluido_em IS NULL AND lower(trim(hostname))=lower(trim($2)) LIMIT 2',[tenant,data.hostname])).rows;
     const replay=(await c.query('SELECT id FROM equipamentos WHERE id=$1 AND instituicao_id=$2 AND excluido_em IS NULL',[row.id,tenant])).rowCount;
     if(replay){results.push({id:row.id,result:'Importado'});await c.query('RELEASE SAVEPOINT import_row');continue;}
     if(matches.length>1)throw Error('Hostname ambíguo.');
-    const old=matches[0]; if(old&&!row.atualizar)throw Error('Hostname duplicado.');
+    const old=matches[0]; if(old&&(inventoryMode||!row.atualizar))throw Error('Hostname duplicado.');
     if(old&&req.user.papel!=='admin')throw Error('Somente administrador pode atualizar por importação.');
     const merged={...old,...data};const err=validarLimites('equipamentos',data)||validarEquipamento(merged,old);if(err)throw Error(err);
     const keys=Object.keys(data), vals=keys.map(k=>k==='monitores'?JSON.stringify(data[k]):data[k]);
