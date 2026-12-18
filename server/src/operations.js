@@ -42,6 +42,7 @@ export function installOperations(app,pool,auth,asyncRoute) {
   }));
   app.get(root+'/catalogo',auth,admin,asyncRoute(async(req,res)=>{
     const type=z.enum(['equipamentos','responsaveis','contratos']).parse(req.query.tipo);
+    if(type==='contratos'&&!req.plano?.contratos)return fail(res,403,'Contratos não incluídos no plano.');
     const term=z.string().max(160).parse(req.query.q??'');
     const names={equipamentos:'hostname',responsaveis:'nome',contratos:'numero'};
     const name=names[type];
@@ -131,7 +132,7 @@ export function installOperations(app,pool,auth,asyncRoute) {
   }));
   app.get(root+'/:id/auditoria',auth,admin,asyncRoute(async(req,res)=>{
     const id=uuid.parse(req.params.id);
-    const q=await pool.query('SELECT acao,usuario_id,criado_em,anterior,posterior FROM operacoes_auditoria WHERE instituicao_id=$1 AND operacao_id=$2 ORDER BY id DESC LIMIT 100',[req.user.instituicao_id,id]);
+    const q=await pool.query('SELECT a.acao,a.usuario_id,a.criado_em,a.anterior,a.posterior FROM operacoes_auditoria a JOIN operacoes o ON o.id=a.operacao_id AND o.instituicao_id=a.instituicao_id WHERE a.instituicao_id=$1 AND a.operacao_id=$2 AND ($3::boolean OR o.categoria<>\'aditivo\') ORDER BY a.id DESC LIMIT 100',[req.user.instituicao_id,id,!!req.plano?.contratos]);
     res.json(q.rows);
   }));
 }
