@@ -51,3 +51,18 @@ test('batch inventory limited, tenant-scoped, validated and deduplicated',()=>ru
   assert.equal((await req('/inventario/importar','admin','POST',[{hostname:'PC-1'}])).status,201);
   const last=calls.at(-1);assert.match(last.sql,/ON CONFLICT DO NOTHING/);assert.equal(last.args[0],tenant);
 }));
+
+test('official inventory and linked conference require admin and scoped equipment',()=>run(async(req,calls)=>{
+  const payload={id,equipamento_id:other,resultado:'conferido',observacoes:''};
+  assert.equal((await req('/inventario/cadastro',null)).status,401);
+  assert.equal((await req('/inventario/cadastro','membro')).status,403);
+  assert.equal((await req('/inventario/cadastro')).status,200);
+  assert.deepEqual(calls.at(-1).args,[tenant]);
+  assert.match(calls.at(-1).sql,/e.instituicao_id=\$1 AND e.excluido_em IS NULL/);
+  assert.equal((await req('/inventario/conferir','membro','POST',payload)).status,403);
+  assert.equal((await req('/inventario/conferir','admin','POST',{...payload,resultado:'divergencia'})).status,400);
+  assert.equal((await req('/inventario/conferir','admin','POST',{...payload,instituicao_id:other})).status,400);
+  assert.equal((await req('/inventario/conferir','admin','POST',payload)).status,409);
+  const insert=calls.find(x=>x.sql.includes('INSERT INTO operacoes(id,'));
+  assert.ok(insert);assert.deepEqual(insert.args,[tenant,other,id,user,'conferido','Conferido']);
+}));
