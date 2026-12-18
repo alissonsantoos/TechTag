@@ -1,3 +1,4 @@
+import {contractTypeKeys,contractTypes,tipoContrato,contractTypeLabel,type TipoContrato} from '../shared/contracts';
 import {OperationsMobile} from '../components/OperationsMobile';
 import {LixeiraMobile} from '../components/LixeiraMobile';
 import { CameraView, useCameraPermissions } from 'expo-camera';
@@ -312,6 +313,8 @@ function TelaInicial() {
   const [contratoSintetico, setContratoSintetico] = useState<Contrato | null>(null);
   const [contratoEditandoId, setContratoEditandoId] = useState<string | null>(null);
   const [contratoFornecedor, setContratoFornecedor] = useState('');
+  const [contratoTipo,setContratoTipo]=useState<TipoContrato>('locacao');
+  const [filtroTipoContrato,setFiltroTipoContrato]=useState<TipoContrato|'todos'>('todos');
   const [contratoNumero, setContratoNumero] = useState('');
   const [contratoInicio, setContratoInicio] = useState('');
   const [contratoVencimento, setContratoVencimento] = useState('');
@@ -598,7 +601,7 @@ function TelaInicial() {
       'SELECT * FROM historico WHERE instituicao_id = ? ORDER BY criado_em DESC;', idInstituicao,
     );
     const contratosLocais = await banco.getAllAsync<Contrato>(
-      'SELECT id, fornecedor, numero, data_inicio, data_vencimento, observacoes FROM contratos WHERE instituicao_id = ? ORDER BY data_vencimento ASC;', idInstituicao,
+      'SELECT id, fornecedor, numero, data_inicio, data_vencimento, observacoes, tipo_contrato FROM contratos WHERE instituicao_id = ? ORDER BY data_vencimento ASC;', idInstituicao,
     );
     const responsaveisLocais = await banco.getAllAsync<Responsavel>(
       'SELECT id, nome, email, telefone, setor, unidade FROM responsaveis WHERE instituicao_id = ? ORDER BY nome COLLATE NOCASE;', idInstituicao,
@@ -1187,13 +1190,13 @@ function TelaInicial() {
   const [temaAberto, setTemaAberto] = useState(false);
 
   function limparFormularioContrato() {
-    setContratoFornecedor(''); setContratoNumero(''); setContratoInicio(''); setContratoVencimento('');
+    setContratoTipo('locacao'); setContratoFornecedor(''); setContratoNumero(''); setContratoInicio(''); setContratoVencimento('');
     setContratoObservacoes(''); setContratoEditandoId(null);
   }
 
   function iniciarEdicaoContrato(item: Contrato) {
     if (!isAdmin) { Alert.alert('Acesso restrito', 'Somente o administrador pode criar, editar ou excluir contratos.'); return; }
-    setContratoEditandoId(item.id); setContratoFornecedor(item.fornecedor || ''); setContratoNumero(item.numero || '');
+    setContratoTipo(tipoContrato(item.tipo_contrato)); setContratoEditandoId(item.id); setContratoFornecedor(item.fornecedor || ''); setContratoNumero(item.numero || '');
     setContratoInicio(dataApiParaTela(item.data_inicio)); setContratoVencimento(dataApiParaTela(item.data_vencimento));
     setContratoObservacoes(item.observacoes || '');
   }
@@ -1214,17 +1217,19 @@ function TelaInicial() {
     }
     const id = contratoEditandoId || Crypto.randomUUID();
     const idFinal = id;
-    const dados = { fornecedor, numero, data_inicio: inicio, data_vencimento: vencimentoContrato, observacoes: contratoObservacoes.trim() };
+    const tipoFinal = vincularContratoNovo.current ? 'locacao' : contratoTipo;
+    if(contratoEditandoId&&tipoFinal!=='locacao'&&equipamentos.some(e=>e.tipo==='Locado'&&e.contratoId===contratoEditandoId)){Alert.alert('Contrato vinculado','Este contrato deve continuar como locação enquanto houver equipamentos locados vinculados.');return;}
+    const dados = { fornecedor, numero, tipo_contrato:tipoFinal, data_inicio: inicio, data_vencimento: vencimentoContrato, observacoes: contratoObservacoes.trim() };
     try {
       if (API_CENTRAL_ATIVA) {
         const salvo: Contrato = { id, ...dados };
         await enfileirarOperacao(contratoEditandoId ? 'PATCH' : 'POST', contratoEditandoId ? `/api/contratos/${id}` : '/api/contratos', { id, ...dados });
         setContratos((atual) => contratoEditandoId ? atual.map((c) => c.id === id ? salvo : c) : [salvo, ...atual]);
       } else if (contratoEditandoId) {
-        await banco.runAsync('UPDATE contratos SET fornecedor=?, numero=?, data_inicio=?, data_vencimento=?, observacoes=? WHERE id=? AND instituicao_id=?;', fornecedor, numero, inicio, vencimentoContrato, contratoObservacoes.trim(), id, instituicaoId);
+        await banco.runAsync('UPDATE contratos SET fornecedor=?, numero=?, tipo_contrato=?, data_inicio=?, data_vencimento=?, observacoes=? WHERE id=? AND instituicao_id=?;', fornecedor, numero, tipoFinal, inicio, vencimentoContrato, contratoObservacoes.trim(), id, instituicaoId);
         setContratos((atual) => atual.map((c) => c.id === id ? { id, ...dados } : c));
       } else {
-        await banco.runAsync('INSERT INTO contratos (id,instituicao_id,fornecedor,numero,data_inicio,data_vencimento,observacoes) VALUES (?,?,?,?,?,?,?);', id, instituicaoId, fornecedor, numero, inicio, vencimentoContrato, contratoObservacoes.trim());
+        await banco.runAsync('INSERT INTO contratos (id,instituicao_id,fornecedor,numero,tipo_contrato,data_inicio,data_vencimento,observacoes) VALUES (?,?,?,?,?,?,?,?);', id, instituicaoId, fornecedor, numero, tipoFinal, inicio, vencimentoContrato, contratoObservacoes.trim());
         setContratos((atual) => [{ id, ...dados }, ...atual]);
       }
       if (API_CENTRAL_ATIVA) await guardarCache(`contratos:${instituicaoId}`, contratoEditandoId ? contratos.map((c) => c.id === id ? { id, ...dados } : c) : [{ id, ...dados }, ...contratos]);
@@ -1398,7 +1403,7 @@ function TelaInicial() {
       'Status': statusLabel(a.status || 'em_uso'), 'Responsável': a.responsavel || '', 'Vencimento': dataApiParaTela(a.vencimento), 'Localização': a.localizacao || '', 'Locadora': a.empresa_locadora || '', 'Contrato': contratos.find(c => c.id === a.contrato_id)?.numero || '',
       'Monitores': (() => { if (Array.isArray(a.monitores)) return a.monitores.filter(Boolean).join(' | '); try { const m = JSON.parse(a.monitores || '[]'); return Array.isArray(m) ? m.filter(Boolean).join(' | ') : ''; } catch { return String(a.monitores || ''); } })(),
     }));
-    const contratosPlanilha: LinhaRelatorio[] = contratos.map((c: any) => ({ 'Fornecedor': c.fornecedor || '', 'Número do contrato': c.numero || '', 'Data de início': dataApiParaTela(c.data_inicio), 'Data de vencimento': dataApiParaTela(c.data_vencimento), 'Observações': c.observacoes || '' }));
+    const contratosPlanilha: LinhaRelatorio[] = contratos.map((c: any) => ({ 'Fornecedor': c.fornecedor || '', 'Número do contrato': c.numero || '', 'Tipo de contrato':contractTypeLabel(c.tipo_contrato), 'Data de início': dataApiParaTela(c.data_inicio), 'Data de vencimento': dataApiParaTela(c.data_vencimento), 'Observações': c.observacoes || '' }));
     const responsaveisPlanilha: LinhaRelatorio[] = responsaveis.map((r: any) => ({ 'Nome': r.nome || '', 'E-mail': r.email || '', 'Telefone': r.telefone || '', 'Setor': r.setor || '', 'Unidade': r.unidade || '' }));
     const historicoPlanilha: LinhaRelatorio[] = historico.map((h: any) => ({ 'Data': dataHoraCompletaParaTela(h.criado_em), 'Equipamento': h.hostname || '', 'Tipo de evento': h.tipo || '', 'Título': h.titulo || '', 'Descrição': h.descricao || '', 'Autor': h.autor || '' }));
     const resumo: LinhaRelatorio[] = [
@@ -1580,7 +1585,7 @@ function TelaInicial() {
     setTipo(item.tipo);
     setStatusEquipamento(item.status || 'em_uso');
     const contratoLegado = item.tipo === 'Locado' && !item.contratoId
-      ? contratos.find((c) => c.fornecedor.trim().toLowerCase() === item.empresaLocadora.trim().toLowerCase())
+      ? contratos.find((c) => tipoContrato(c.tipo_contrato)==='locacao'&&c.fornecedor.trim().toLowerCase() === item.empresaLocadora.trim().toLowerCase())
       : undefined;
     setContratoVinculadoId(item.contratoId || contratoLegado?.id || '');
     setMonitores(item.monitores.length > 0 ? item.monitores : ['']);
@@ -1691,7 +1696,7 @@ function TelaInicial() {
   function escolherContratoVinculado(opcao: string) {
     animar();
     if (opcao === 'Nenhum') { setContratoVinculadoId(''); return; }
-    const contrato = contratos.find((c) => `${c.fornecedor} • ${c.numero}` === opcao);
+    const contrato = contratos.find((c) => tipoContrato(c.tipo_contrato)==='locacao'&&`${c.fornecedor} • ${c.numero}` === opcao);
     if (!contrato) return;
     setContratoVinculadoId(contrato.id);
   }
@@ -1712,7 +1717,7 @@ function TelaInicial() {
       Alert.alert('Patrimônio obrigatório', 'O número de patrimônio é obrigatório para equipamentos próprios.');
       return;
     }
-    const contratoSel = tipo === 'Locado' ? contratos.find((c) => c.id === contratoVinculadoId) : undefined;
+    const contratoSel = tipo === 'Locado' ? contratos.find((c) => tipoContrato(c.tipo_contrato)==='locacao'&&c.id === contratoVinculadoId) : undefined;
     if (tipo === 'Locado' && !contratoSel) {
       Alert.alert('Contrato obrigatório', 'Selecione o contrato de locação deste equipamento. Se ele ainda não existe, cadastre o contrato primeiro.');
       return;
@@ -1950,7 +1955,7 @@ function TelaInicial() {
       return;
     }
     const contrato = contratos.find((c) => c.id === item.contratoId)
-      || contratos.find((c) => c.fornecedor.trim().toLowerCase() === item.empresaLocadora.trim().toLowerCase());
+      || contratos.find((c) => tipoContrato(c.tipo_contrato)==='locacao'&&c.fornecedor.trim().toLowerCase() === item.empresaLocadora.trim().toLowerCase());
     if (contrato) {
       setContratoDetalheId(contrato.id);
       setContratoSintetico(null);
@@ -2060,16 +2065,18 @@ function TelaInicial() {
       titulo: 'PRINCIPAL',
       itens: [
         { icone: 'home', texto: 'Início', acao: () => irPara('inicio'), ativo: tela === 'inicio' },
-        { icone: 'monitor', texto: 'Equipamentos', acao: () => irPara('lista'), ativo: ['lista', 'cadastro', 'detalhes'].includes(tela) },
-        { icone: 'arquivo', texto: 'Contratos', acao: () => irPara('contratos'), ativo: ['contratos', 'contratoDetalhe', 'contratoForm'].includes(tela) },
-        { icone: 'usuario', texto: 'Responsáveis', acao: () => { setMenuAberto(false); navegarPara('responsaveis'); }, ativo: ['responsaveis', 'responsavelDetalhe', 'editarResponsavel'].includes(tela) },
+        ...(!API_CENTRAL_ATIVA ? [
+        { icone: 'monitor' as NomeIcone, texto: 'Equipamentos', acao: () => irPara('lista'), ativo: ['lista', 'cadastro', 'detalhes'].includes(tela) },
+        { icone: 'arquivo' as NomeIcone, texto: 'Contratos', acao: () => irPara('contratos'), ativo: ['contratos', 'contratoDetalhe', 'contratoForm'].includes(tela) },
+        { icone: 'usuario' as NomeIcone, texto: 'Responsáveis', acao: () => { setMenuAberto(false); navegarPara('responsaveis'); }, ativo: ['responsaveis', 'responsavelDetalhe', 'editarResponsavel'].includes(tela) },
+        ] : []),
       ],
     },
     {
       titulo: 'GESTÃO',
       itens: [
         ...(API_CENTRAL_ATIVA ? [{icone:'arquivo' as NomeIcone,texto:'Gestão operacional',acao:()=>{setMenuAberto(false);setOperacoesIdentidade(identidadePlano)},ativo:operacoesIdentidade===identidadePlano}] : []),
-        { icone: 'relogio', texto: 'Histórico de ocorrências', acao: () => { setMenuAberto(false); setEquipamentoSelecionado(null); navegarPara('historico'); }, ativo: ['historico', 'ocorrencia'].includes(tela) },
+        ...(!API_CENTRAL_ATIVA?[{ icone: 'relogio' as NomeIcone, texto: 'Histórico de ocorrências', acao: () => { setMenuAberto(false); setEquipamentoSelecionado(null); navegarPara('historico'); }, ativo: ['historico', 'ocorrencia'].includes(tela) }]:[]),
         { icone: 'baixar', texto: 'Relatórios e exportações', acao: () => { setMenuAberto(false); navegarPara('relatorios'); }, ativo: tela === 'relatorios' },
         ...(tipoInstituicaoAtual === 'profissional' ? [{ icone: 'usuarios' as NomeIcone, texto: 'Minha equipe', acao: () => { setMenuAberto(false); navegarPara('equipe'); }, ativo: tela === 'equipe' }] : []),
       ],
@@ -2174,7 +2181,7 @@ function TelaInicial() {
     </ScrollView></SafeAreaView>;
   }
 
-  if (API_CENTRAL_ATIVA && usuarioLogado && operacoesIdentidade===identidadePlano) return <OperationsMobile key={identidadePlano} admin={isAdmin} dark={escuro} onClose={()=>setOperacoesIdentidade('')}/>;
+  if (API_CENTRAL_ATIVA && usuarioLogado && operacoesIdentidade===identidadePlano) return <OperationsMobile key={identidadePlano} admin={isAdmin} dark={escuro} contractsEnabled={!!planoMobile?.assinatura?.contratos} onClose={()=>setOperacoesIdentidade('')} onNavigate={dest=>{if(dest==='contratos'&&!planoMobile?.assinatura?.contratos){Alert.alert('Recurso indisponível','Seu plano não inclui contratos.');return;}setOperacoesIdentidade('');setMenuAberto(false);if(dest==='lista'||dest==='contratos')irPara(dest);else{if(dest==='historico')setEquipamentoSelecionado(null);navegarPara(dest);}}}/>;
 
   if (tela === 'login') {
     return (
@@ -2675,7 +2682,7 @@ function TelaInicial() {
             <Seletor
               rotulo="Contrato de locação" obrigatorio buscavel
               valor={contratoEscolhido ? `${contratoEscolhido.fornecedor} • ${contratoEscolhido.numero}` : ''}
-              opcoes={contratos.map((c) => `${c.fornecedor} • ${c.numero}`)} placeholder="Buscar e selecionar o contrato" aoEscolher={escolherContratoVinculado}
+              opcoes={contratos.filter(c=>tipoContrato(c.tipo_contrato)==='locacao').map((c) => `${c.fornecedor} • ${c.numero}`)} placeholder="Buscar e selecionar o contrato" aoEscolher={escolherContratoVinculado}
             />
             {contratoEscolhido && (
               <View style={[e.secaoCartao, { marginTop: 10 }]}>
@@ -2777,6 +2784,7 @@ function TelaInicial() {
 
   if (tela === 'contratos') {
     const lista = contratos
+      .filter(c=>filtroTipoContrato==='todos'||tipoContrato(c.tipo_contrato)===filtroTipoContrato)
       .map((c) => ({ c, dias: diasAteVencimento(dataApiParaTela(c.data_vencimento)) }))
       .sort((x, y) => (x.dias ?? 99999) - (y.dias ?? 99999)); // mais urgentes primeiro
     const vigentes = lista.filter((x) => x.dias === null || x.dias >= 0);
@@ -2790,6 +2798,7 @@ function TelaInicial() {
     return moldura(
       <Cabecalho titulo="Contratos" aoVoltar={() => voltarTela()} direita={isAdmin ? <BotaoIcone nome="mais2" aoPressionar={() => abrirNovoContrato()} rotulo="Novo contrato" /> : undefined} />,
       <>
+        <Seletor rotulo="Tipo de contrato" valor={filtroTipoContrato==='todos'?'Todos':contractTypes[filtroTipoContrato]} opcoes={['Todos',...contractTypeKeys.map(k=>contractTypes[k])]} aoEscolher={v=>setFiltroTipoContrato(contractTypeKeys.find(k=>contractTypes[k]===v)??'todos')} placeholder="Todos"/>
         <View style={e.segmentosContratos}>
           {abas.map(([id, rotulo, total]) => {
             const ativo = filtroContratos === id;
@@ -2825,7 +2834,7 @@ function TelaInicial() {
                 <View style={e.iconeQuadro}><Icone nome="cartaoContrato" tamanho={20} /></View>
                 <View style={e.contratoDados}>
                   <Text style={e.contratoFornecedor} numberOfLines={1}>{c.fornecedor}</Text>
-                  <Text style={e.contratoNumero} numberOfLines={1}>{c.numero} • até {dataApiParaTela(c.data_vencimento) || '—'}</Text>
+                  <Text style={e.contratoNumero} numberOfLines={2}>{contractTypeLabel(c.tipo_contrato)} · {c.numero}</Text><Text style={e.contratoNumero} numberOfLines={1}>Até {dataApiParaTela(c.data_vencimento) || '—'}</Text>
                   <View style={e.contratoLinhaPrazo}>
                     <Icone nome="relogio" cor={textoStatus(dias)} tamanho={14} />
                     <Text style={[e.contratoPrazo, { color: textoStatus(dias), marginTop: 0, marginLeft: 5 }]}>{textoPrazo(dias)}</Text>
@@ -2848,18 +2857,18 @@ function TelaInicial() {
 
   if (tela === 'contratoDetalhe') {
     const contrato = (contratoDetalheId ? contratos.find((c) => c.id === contratoDetalheId) : null) ?? contratoSintetico;
-    if (!contrato) { return moldura(<Cabecalho titulo="Contrato de locação" aoVoltar={() => voltarTela()} />, <Text style={e.ajuda}>Contrato não encontrado.</Text>); }
+    if (!contrato) { return moldura(<Cabecalho titulo="Contrato" aoVoltar={() => voltarTela()} />, <Text style={e.ajuda}>Contrato não encontrado.</Text>); }
     const dias = diasAteVencimento(dataApiParaTela(contrato.data_vencimento));
-    const vinculados = equipamentos.filter((item) => item.contratoId === contrato.id || (item.tipo === 'Locado' && item.empresaLocadora.trim().toLowerCase() === contrato.fornecedor.trim().toLowerCase()));
+    const vinculados = equipamentos.filter((item) => item.contratoId === contrato.id || (tipoContrato(contrato.tipo_contrato)==='locacao' && !item.contratoId && item.tipo === 'Locado' && item.empresaLocadora.trim().toLowerCase() === contrato.fornecedor.trim().toLowerCase()));
     return moldura(
-      <Cabecalho titulo="Contrato de locação" aoVoltar={() => voltarTela()} />,
+      <Cabecalho titulo="Contrato" aoVoltar={() => voltarTela()} />,
       <>
         <View style={e.cartao}>
           <View style={e.cabecalhoContrato}>
             <View style={e.iconeContrato}><Icone nome="cartaoContrato" cor="#FFFFFF" tamanho={28} /></View>
             <View style={{ flex: 1 }}>
               <Text style={e.linhaTitulo}>{contrato.fornecedor}</Text>
-              <Text style={e.linhaSub}>Fornecedor</Text>
+              <Text style={e.linhaSub}>{contractTypeLabel(contrato.tipo_contrato)}</Text>
             </View>
             <Pilula texto={statusPorDias(dias) === 'Vencido' ? 'Vencido' : 'Ativo'} tom={statusPorDias(dias) === 'Vencido' ? 'vermelha' : 'verde'} />
           </View>
@@ -2910,6 +2919,7 @@ function TelaInicial() {
     return moldura(
       <Cabecalho titulo={contratoEditandoId ? 'Editar contrato' : 'Novo contrato'} aoVoltar={() => { vincularContratoNovo.current = false; limparFormularioContrato(); voltarTela(); }} />,
       <>
+        {vincularContratoNovo.current?<Text style={e.ajuda}>Tipo de contrato: Locação (vínculo com equipamento)</Text>:<Seletor rotulo="Tipo de contrato" obrigatorio valor={contractTypes[contratoTipo]} opcoes={contractTypeKeys.map(k=>contractTypes[k])} aoEscolher={v=>setContratoTipo(contractTypeKeys.find(k=>contractTypes[k]===v)??'locacao')} placeholder="Selecione o tipo"/>}
         <CampoTexto rotulo="Fornecedor" maxLength={LIMITES.fornecedor} obrigatorio value={contratoFornecedor} onChangeText={setContratoFornecedor} placeholder="Nome da empresa fornecedora" />
         <CampoTexto rotulo="Número do contrato" maxLength={LIMITES.contratoNumero} obrigatorio value={contratoNumero} onChangeText={setContratoNumero} placeholder="Ex: CT-2026-001" autoCapitalize="characters" />
         <View style={e.secaoCartao}>
