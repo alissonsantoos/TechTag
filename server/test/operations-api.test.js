@@ -28,6 +28,7 @@ test('scope, admin roles, contract entitlements and query paging',()=>run(async(
   assert.equal((await req('?categoria=termo&pagina=2&q=abc','membro')).status,200);
   const last=calls.at(-1);assert.match(last.sql,/o.instituicao_id=\$1/);assert.match(last.sql,/o.destinatario_id=\$2/);assert.deepEqual(last.args,[tenant,user,'termo',false,'abc',100]);
   assert.equal((await req('/catalogo?tipo=usuarios')).status,400);
+  assert.equal((await req('/catalogo?tipo=contratos')).status,403);
 }));
 test('create rejects cross-tenant references, invalid values and extra fields',()=>run(async(req,calls)=>{
   const payload={categoria:'manutencao',titulo:'Reparo',equipamento_id:other,dados:{tipo:'corretiva',descricao:'Reparo'}};
