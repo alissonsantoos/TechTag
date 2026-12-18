@@ -1,0 +1,60 @@
+name: TechTag validation (no deployment)
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: techtag_test
+          POSTGRES_PASSWORD: local_test_only
+          POSTGRES_DB: techtag_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U techtag_test -d techtag_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TEST_OPERATIONS_DATABASE_URL: postgresql://techtag_test:local_test_only@localhost:5432/techtag_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci
+        working-directory: server
+      - run: npm test
+        working-directory: server
+      - run: cmp src/shared/operations.ts web/src/operations-shared.ts
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+        working-directory: web
+      - run: npm run build
+        working-directory: web
+  mobile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npx expo-doctor
