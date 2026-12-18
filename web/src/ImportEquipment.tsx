@@ -5,7 +5,7 @@ const headers=['hostname','patrimonio','tipo_equipamento','tipo','status','marca
 const norm=(s:unknown)=>String(s??'').trim().normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 type Item={line:number;data:Record<string,unknown>;result:string;id:string};
 const editable=(i:Item)=>!i.result||i.result.startsWith('Falha:');
-const option=(k:string,v:unknown)=>options[k]?.find(o=>norm(o)===norm(v))||String(v??'').trim();
+const option=(k:string,v:unknown)=>options[k]?.find(o=>(norm(o)===norm(v)||norm(show(o,k))===norm(v)))||String(v??'').trim();
 function csvCell(v:unknown){return '"'+String(v??'').replace(/^[\s]*[=+\-@]/,"'$&").replace(/"/g,'""')+'"'}
 export function ImportEquipment({session,close,changed}:{session:Sessao;close:()=>void;changed:()=>void}){
  const dialog=useRef<HTMLDialogElement>(null),lock=useRef(false);
@@ -26,7 +26,7 @@ export function ImportEquipment({session,close,changed}:{session:Sessao;close:()
      const list=Array.isArray(json)?json:[json];
      for(const row of list){if(!row||typeof row!=='object'||Array.isArray(row))throw Error('JSON inválido: '+file.name);raw.push(row as Record<string,unknown>)}
     }else{
-     const x=await import('xlsx');const book=x.read(await file.arrayBuffer(),{type:'array',raw:true});const sheet=book.Sheets[book.SheetNames[0]];if(!sheet)throw Error('Planilha vazia.');
+     const x=await import('xlsx');const book=x.read(await file.arrayBuffer(),{type:'array',raw:true});const sheet=book.Sheets[book.SheetNames.find(n=>norm(n)==='inventario')||book.SheetNames[0]];if(!sheet)throw Error('Planilha vazia.');
      const matrix=x.utils.sheet_to_json<unknown[]>(sheet,{header:1,defval:'',raw:false,blankrows:false});const keys=(matrix.shift()||[]).map(v=>norm(v).replace(/\s+/g,'_'));
      if(!keys.includes('hostname'))throw Error('Use a planilha modelo: coluna hostname obrigatória.');
      if(new Set(keys.filter(Boolean)).size!==keys.filter(Boolean).length)throw Error('Existem colunas repetidas.');
@@ -43,9 +43,10 @@ export function ImportEquipment({session,close,changed}:{session:Sessao;close:()
     const data:Record<string,unknown>={};
     for(const k of headers.filter(k=>!['contrato','monitores'].includes(k)))data[k]=String(v[k]??'').trim();
     data.marca=String(v.marca||v.fabricante||'').trim();
+    data.serie=String(v.serie||v.numero_de_serie||'').trim();
     data.tipo=option('tipo',v.tipo||v.propriedade);
     data.tipo_equipamento=option('tipo_equipamento',v.tipo_equipamento||v.categoria);
-    data.status=option('status',v.status||'em_uso');
+    data.status=option('status',v.status||v.situacao||'em_uso');
     const candidates=available.filter(c=>c.id===v.contrato_id||norm(c.numero)===norm(v.contrato||v.numero_contrato)&&!!norm(v.contrato||v.numero_contrato));
     data.contrato_id=candidates.length===1?candidates[0].id:null;
     data.monitores=Array.isArray(v.monitores)?v.monitores.map(m=>String(m).trim()).filter(Boolean):String(v.monitores??'').split(/[;\n]/).map(s=>s.trim()).filter(Boolean);
