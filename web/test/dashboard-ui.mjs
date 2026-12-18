@@ -72,6 +72,7 @@ try{
  await page.getByRole('form',{name:'Novo registro'}).waitFor();
  assert.ok(await page.getByLabel('Título',{exact:true}).isVisible());
  await page.screenshot({path:'test-output/manutencao.png',fullPage:true});
+ page.once('dialog',dialog=>dialog.accept());
  await page.getByRole('button',{name:'← Gestão operacional'}).click();
  await page.getByRole('button',{name:/Conferência de inventário/}).click();
  await page.getByRole('heading',{name:'Inventário de equipamentos'}).waitFor();
