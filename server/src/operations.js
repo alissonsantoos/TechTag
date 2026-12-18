@@ -17,6 +17,32 @@ const schemas={
   inventario:z.object({hostname:line(),serie:opt(),fabricante:opt(),modelo:opt(),sistema:opt(),observacoes:opt(3000)}).strict()
 };
 const input=z.object({categoria:category,titulo:line(),equipamento_id:uuid.nullable().optional(),responsavel_id:uuid.nullable().optional(),contrato_id:uuid.nullable().optional(),prazo:date.nullable().optional(),valor_centavos:money.nullable().optional(),dados:z.unknown()}).strict();
+
+const inventoryResult=z.enum(['conferido','divergencia','nao_localizado']);
+const inventoryInput=z.object({id:uuid,equipamento_id:uuid,resultado:inventoryResult,observacoes:opt(2800)}).strict();
+export const inventoryCatalogSQL=`WITH ultimas AS (
+  SELECT DISTINCT ON (equipamento_id) equipamento_id,id,dados->>'resultado' AS resultado,dados->>'observacoes' AS observacoes,criado_em
+  FROM operacoes WHERE instituicao_id=$1 AND categoria='inventario' AND estado='concluido'
+    AND equipamento_id IS NOT NULL AND dados->>'resultado' IN ('conferido','divergencia','nao_localizado')
+  ORDER BY equipamento_id,criado_em DESC,id DESC
+)
+SELECT e.id,e.hostname,e.patrimonio,e.marca,e.modelo,e.tipo_equipamento,e.tipo,e.status,e.localizacao,e.responsavel,e.empresa_locadora,
+  coalesce(nullif(e.numero_serie_desktop,''),e.serie,'') AS serie,
+  u.id AS conferencia_id,u.resultado,u.observacoes,u.criado_em AS conferido_em
+FROM equipamentos e LEFT JOIN ultimas u ON u.equipamento_id=e.id
+WHERE e.instituicao_id=$1 AND e.excluido_em IS NULL
+ORDER BY lower(e.hostname),e.id`;
+export const inventoryConfirmSQL=`WITH equipamento AS (
+  SELECT e.* FROM equipamentos e
+  WHERE e.instituicao_id=$1 AND e.id=$2 AND e.excluido_em IS NULL FOR SHARE
+)
+INSERT INTO operacoes(id,instituicao_id,categoria,titulo,equipamento_id,referencia,dados,estado,criado_por,atualizado_por)
+SELECT $3,e.instituicao_id,'inventario',e.hostname,e.id,
+  concat_ws(' · ',e.hostname, nullif(e.patrimonio,''),nullif(e.marca,''),nullif(e.modelo,''),CASE WHEN e.tipo='Locado' THEN 'Locado' ELSE 'Próprio' END),
+  jsonb_build_object('hostname',e.hostname,'serie',coalesce(nullif(e.numero_serie_desktop,''),e.serie,''),'fabricante',e.marca,'modelo',e.modelo,
+    'sistema','','observacoes',$6::text,'resultado',$5::text,'tipo',e.tipo,'patrimonio',e.patrimonio,'localizacao',e.localizacao,'responsavel',e.responsavel,'tipo_equipamento',e.tipo_equipamento),
+  'concluido',$4,$4 FROM equipamento e ON CONFLICT(id) DO NOTHING RETURNING id`;
+
 const root='/api/operacoes';
 const admin=(req,res,next)=>req.user.papel==='admin'?next():res.status(403).json({erro:'Apenas administradores podem administrar operações.'});
 const columns='o.id,o.categoria,o.titulo,o.equipamento_id,o.responsavel_id,o.contrato_id,o.referencia,o.dados,o.prazo::text,o.valor_centavos,o.estado,o.aceite_em,o.aceite_por,o.criado_em,o.atualizado_em,(o.destinatario_id=$2) AS pode_aceitar';
@@ -59,6 +85,27 @@ export function installOperations(app,pool,auth,asyncRoute) {
     const q=await pool.query(`SELECT ${columns} FROM operacoes o WHERE o.instituicao_id=$1 AND o.categoria=$3 AND ($4::boolean OR (o.categoria='termo' AND o.destinatario_id=$2)) AND strpos(lower(o.titulo||' '||o.referencia),lower($5))>0 ORDER BY o.criado_em DESC,o.id DESC LIMIT 51 OFFSET $6`,[req.user.instituicao_id,req.user.id,cat,isAdmin,term,page*50]);
     res.json({itens:q.rows.slice(0,50).map(decorated),mais:q.rows.length>50});
   }));
+
+  // Read the official inventory, including rented assets without a patrimony number.
+  app.get(root+'/inventario/cadastro',auth,admin,asyncRoute(async(req,res)=>{
+    const q=await pool.query(inventoryCatalogSQL,[req.user.instituicao_id]);
+    res.json(q.rows);
+  }));
+  // Save an immutable verification snapshot associated with the equipment UUID.
+  app.post(root+'/inventario/conferir',auth,admin,asyncRoute(async(req,res)=>{
+    const v=inventoryInput.parse(req.body);
+    if(v.resultado!=='conferido'&&!v.observacoes) return fail(res,400,'Descreva a divergência ou o motivo de não localização.');
+    const labels={conferido:'Conferido',divergencia:'Divergência',nao_localizado:'Não localizado'};
+    const notes=labels[v.resultado]+(v.observacoes?' — '+v.observacoes:'');
+    const q=await pool.query(inventoryConfirmSQL,[req.user.instituicao_id,v.equipamento_id,v.id,req.user.id,v.resultado,notes]);
+    if(q.rowCount)return res.status(201).json({id:q.rows[0].id});
+    // Safe retry: only acknowledge exactly the same confirmation by the same user.
+    const existing=await pool.query("SELECT id FROM operacoes WHERE id=$1 AND instituicao_id=$2 AND equipamento_id=$3 AND criado_por=$4 AND categoria='inventario' AND estado='concluido' AND dados->>'resultado'=$5 AND dados->>'observacoes'=$6",
+      [v.id,req.user.instituicao_id,v.equipamento_id,req.user.id,v.resultado,notes]);
+    if(existing.rowCount)return res.json({id:v.id});
+    return fail(res,409,'Equipamento indisponível ou registro já utilizado. Atualize o inventário.');
+  }));
+
   app.post(root+'/inventario/importar',auth,admin,asyncRoute(async(req,res)=>{
     const items=z.array(schemas.inventario).min(1).max(100).parse(req.body);
     const q=await pool.query(`INSERT INTO operacoes(instituicao_id,categoria,titulo,referencia,dados,criado_por,atualizado_por)

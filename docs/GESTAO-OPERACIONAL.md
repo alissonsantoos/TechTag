@@ -17,3 +17,11 @@ A migração PostgreSQL 007 é aditiva e idempotente, executada na inicializaç�
 3. No cadastro de equipamento locado, conferir que apenas locações aparecem; tentar alterar o tipo de um contrato vinculado deve retornar mensagem explicativa.
 4. Conferir as permissões de membro e as restrições de plano.
 5. Após atualização OTA Android, repetir o acesso pela gestão operacional e o filtro de contratos. Testar em tela pequena e tema escuro.
+
+## Conferência vinculada ao cadastro (Web)
+
+Gestão operacional > Conferência de inventário abre a lista oficial de equipamentos não excluídos da instituição, próprios ou locados (sem necessidade de número de patrimônio para os locados). Os dados são lidos do cadastro; a conferência não cria nem altera equipamentos.
+
+O administrador seleciona um ativo, informa Conferido, Divergência ou Não localizado e, para as últimas duas opções, descreve o motivo. A confirmação grava um registro concluído em operacoes, vinculado ao UUID do equipamento, com um retrato dos dados do cadastro e o resultado. A última conferência aparece na lista mesmo quando o hostname é alterado. Novas conferências preservam o histórico anterior. Os arquivos JSON importados continuam na aba Histórico e importações; não são considerados confirmações dos ativos oficiais automaticamente. Não há alterações no aplicativo mobile, nem migração ou novas tabelas de banco.
+
+As rotas `GET /api/operacoes/inventario/cadastro` e `POST /api/operacoes/inventario/conferir` exigem administrador da instituição e assinatura ativa. A confirmação é idempotente por identificador de registro e valida o vínculo no servidor.
