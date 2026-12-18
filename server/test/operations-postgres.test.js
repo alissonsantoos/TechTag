@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import pg from 'pg';
+import {identifyInventoryImport} from '../src/inventory-import.js';
 import {inventoryCatalogSQL,inventoryConfirmSQL} from '../src/operations.js';
 const url=process.env.TEST_OPERATIONS_DATABASE_URL;
 test('PostgreSQL: migration, tenant FK, audit, import deduplication', {skip:!url}, async()=>{
@@ -35,6 +36,13 @@ test('PostgreSQL: migration, tenant FK, audit, import deduplication', {skip:!url
     const locado=randomUUID(), deleted=randomUUID(), outsider=randomUUID();
     await client.query("INSERT INTO equipamentos(id,instituicao_id,hostname,tipo,patrimonio,serie) VALUES($1,$2,'PC-LOCADO','Locado','','SN-123'),($3,$2,'PC-LIXEIRA','Proprio','200',''),($4,$5,'PC-OUTRO','Proprio','300','')",[locado,a,deleted,outsider,b]);
     await client.query('UPDATE equipamentos SET excluido_em=now() WHERE id=$1',[deleted]);
+    assert.equal((await identifyInventoryImport(client,a,{hostname:' pc-locado '})).result,'Já cadastrado');
+    assert.equal((await identifyInventoryImport(client,a,{hostname:'PC-NOVO-NOME',serie:' sn-123 '})).equipamento_id,locado);
+    assert.match((await identifyInventoryImport(client,a,{hostname:'PC-NOVO',patrimonio:' 200 '})).result,/Na lixeira/);
+    assert.equal(await identifyInventoryImport(client,a,{hostname:'PC-OUTRO',patrimonio:'300'}),null);
+    assert.match((await identifyInventoryImport(client,a,{hostname:'PC-LIXEIRA',serie:'SN-123'})).result,/Revisar/);
+    assert.match((await identifyInventoryImport(client,a,{hostname:'PC-LOCADO',serie:'SN-OUTRO'})).result,/divergente/);
+    assert.equal(await identifyInventoryImport(client,a,{hostname:'NOVO',serie:'Default string'}),null);
     let inventory=(await client.query(inventoryCatalogSQL,[a])).rows;
     assert.deepEqual(inventory.map(x=>x.id).sort(),[e,locado].sort());
     assert.equal(inventory.find(x=>x.id===locado).patrimonio,'');
