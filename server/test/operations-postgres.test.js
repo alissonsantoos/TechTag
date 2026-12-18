@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import pg from 'pg';
+import {inventoryCatalogSQL,inventoryConfirmSQL} from '../src/operations.js';
 const url=process.env.TEST_OPERATIONS_DATABASE_URL;
 test('PostgreSQL: migration, tenant FK, audit, import deduplication', {skip:!url}, async()=>{
   const client=new pg.Client({connectionString:url});
@@ -29,5 +30,29 @@ test('PostgreSQL: migration, tenant FK, audit, import deduplication', {skip:!url
     const imp="INSERT INTO operacoes(instituicao_id,categoria,titulo,referencia,dados,criado_por,atualizado_por) SELECT $1,'inventario',x->>'hostname','',x,$2,$2 FROM jsonb_array_elements($3::jsonb) x ON CONFLICT DO NOTHING RETURNING id";
     assert.equal((await client.query(imp,[a,u,JSON.stringify([{hostname:'PC1'},{hostname:'pc1'}])])).rowCount,1);
     assert.equal((await client.query(imp,[b,u,JSON.stringify([{hostname:'PC1'}])])).rowCount,1);
+
+    // Official inventory includes both property types, excludes trash and other tenants.
+    const locado=randomUUID(), deleted=randomUUID(), outsider=randomUUID();
+    await client.query("INSERT INTO equipamentos(id,instituicao_id,hostname,tipo,patrimonio,serie) VALUES($1,$2,'PC-LOCADO','Locado','','SN-123'),($3,$2,'PC-LIXEIRA','Proprio','200',''),($4,$5,'PC-OUTRO','Proprio','300','')",[locado,a,deleted,outsider,b]);
+    await client.query('UPDATE equipamentos SET excluido_em=now() WHERE id=$1',[deleted]);
+    let inventory=(await client.query(inventoryCatalogSQL,[a])).rows;
+    assert.deepEqual(inventory.map(x=>x.id).sort(),[e,locado].sort());
+    assert.equal(inventory.find(x=>x.id===locado).patrimonio,'');
+    assert.equal(inventory.find(x=>x.id===locado).tipo,'Locado');
+    assert.ok(inventory.every(x=>x.resultado===null),'imported records are not automatically considered checked');
+    const conference=randomUUID(),params=[a,locado,conference,u,'conferido','Conferido'];
+    assert.equal((await client.query(inventoryConfirmSQL,params)).rowCount,1);
+    assert.equal((await client.query(inventoryConfirmSQL,params)).rowCount,0);
+    assert.equal((await client.query(inventoryConfirmSQL,[a,outsider,randomUUID(),u,'conferido','Conferido'])).rowCount,0);
+    assert.equal((await client.query(inventoryConfirmSQL,[a,deleted,randomUUID(),u,'conferido','Conferido'])).rowCount,0);
+    await client.query("UPDATE equipamentos SET hostname='PC-LOCADO-RENOMEADO' WHERE id=$1",[locado]);
+    inventory=(await client.query(inventoryCatalogSQL,[a])).rows;
+    const rented=inventory.find(x=>x.id===locado);
+    assert.equal(rented.hostname,'PC-LOCADO-RENOMEADO');
+    assert.equal(rented.resultado,'conferido');
+    assert.equal(rented.conferencia_id,conference);
+    assert.equal((await client.query("SELECT dados->>'hostname' AS original FROM operacoes WHERE id=$1",[conference])).rows[0].original,'PC-LOCADO');
+    assert.equal((await client.query("SELECT count(*)::int AS n FROM equipamentos WHERE instituicao_id=$1",[a])).rows[0].n,3);
+    assert.equal((await client.query('SELECT count(*)::int AS n FROM operacoes_auditoria WHERE operacao_id=$1',[conference])).rows[0].n,1);
   }finally{await client.query('ROLLBACK');await client.query('RESET search_path');await client.query('DROP SCHEMA IF EXISTS '+schema+' CASCADE');await client.end();}
 });
