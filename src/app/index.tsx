@@ -1,3 +1,4 @@
+import {OperationsMobile} from '../components/OperationsMobile';
 import {LixeiraMobile} from '../components/LixeiraMobile';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as Clipboard from 'expo-clipboard';
@@ -360,6 +361,7 @@ function TelaInicial() {
   const [planoMobile, setPlanoMobile] = useState<{ identidade:string; ativa:boolean; assinatura:{nome:string; codigo:string; expira_em:string|null; limite_equipamentos:number|null; limite_usuarios:number|null; contratos:boolean; equipe:boolean}|null; uso:{equipamentos:number; usuarios:number} }|null>(null);
   const [erroPlanoMobile,setErroPlanoMobile]=useState('');
   const [mostrarPlanoMobile,setMostrarPlanoMobile]=useState(false);
+  const [operacoesIdentidade,setOperacoesIdentidade]=useState('');
   const identidadePlano = `${emailLogado}:${instituicaoId}`;
   async function consultarPlanoMobile(){
     const identidade=identidadePlano;
@@ -907,7 +909,7 @@ function TelaInicial() {
     sessaoAtiva.current = '';
     credenciaisSegundoPlano.current = null;
     configurarToken(null);
-    setPlanoMobile(null); setMostrarPlanoMobile(false); setErroPlanoMobile('');
+    setPlanoMobile(null); setMostrarPlanoMobile(false); setErroPlanoMobile(''); setOperacoesIdentidade('');
     setUsuarioLogado(null);
     setEmailLogado('');
     setNomePerfil('');
@@ -2066,6 +2068,7 @@ function TelaInicial() {
     {
       titulo: 'GESTÃO',
       itens: [
+        ...(API_CENTRAL_ATIVA ? [{icone:'arquivo' as NomeIcone,texto:'Gestão operacional',acao:()=>{setMenuAberto(false);setOperacoesIdentidade(identidadePlano)},ativo:operacoesIdentidade===identidadePlano}] : []),
         { icone: 'relogio', texto: 'Histórico de ocorrências', acao: () => { setMenuAberto(false); setEquipamentoSelecionado(null); navegarPara('historico'); }, ativo: ['historico', 'ocorrencia'].includes(tela) },
         { icone: 'baixar', texto: 'Relatórios e exportações', acao: () => { setMenuAberto(false); navegarPara('relatorios'); }, ativo: tela === 'relatorios' },
         ...(tipoInstituicaoAtual === 'profissional' ? [{ icone: 'usuarios' as NomeIcone, texto: 'Minha equipe', acao: () => { setMenuAberto(false); navegarPara('equipe'); }, ativo: tela === 'equipe' }] : []),
@@ -2170,6 +2173,8 @@ function TelaInicial() {
       <Botao texto="Sair" aoPressionar={sairUsuario}/>
     </ScrollView></SafeAreaView>;
   }
+
+  if (API_CENTRAL_ATIVA && usuarioLogado && operacoesIdentidade===identidadePlano) return <OperationsMobile key={identidadePlano} admin={isAdmin} dark={escuro} onClose={()=>setOperacoesIdentidade('')}/>;
 
   if (tela === 'login') {
     return (
