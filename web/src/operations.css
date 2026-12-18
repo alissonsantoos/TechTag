@@ -56,7 +56,6 @@
 /* Operational center: modules and analytics have separate, purposeful views. */
 .operational-hub{gap:18px}
 .op-hub-toolbar{display:flex;align-items:center;justify-content:space-between;gap:18px;flex-wrap:wrap}
-.op-hub-intro p{margin:0;font-size:14px}
 .op-hub-tabs{display:inline-flex;gap:4px;padding:4px;background:var(--panel);border:1px solid var(--line);border-radius:11px}
 .op-hub-tabs button{border:1px solid transparent;min-height:40px;padding:9px 17px;border-radius:8px;background:transparent;color:var(--muted);font-weight:600;font-size:13px;white-space:nowrap}
 .op-hub-tabs button[aria-pressed=true]{background:var(--blue-bg);color:var(--blue-text);border-color:var(--line);box-shadow:0 2px 6px #153b6510}
@@ -68,7 +67,6 @@
 .op-group-icon-cartaoContrato{background:var(--green-bg);color:var(--green-text)}
 .op-group-icon-ferramenta{background:var(--orange-bg);color:var(--orange-text)}
 .op-group-icon-usuarios{background:var(--blue-bg);color:var(--blue-text)}
-.op-group-count{font-size:12px;color:var(--muted)}
 .op-links{gap:0}
 .op-link{min-height:75px;padding:13px 5px;background:transparent;border:0;border-bottom:1px solid var(--line);border-radius:0;gap:14px}
 .op-link:last-child{border-bottom:0}
@@ -94,7 +92,7 @@
 .op-cost>span:nth-child(2){flex:1;min-width:0}.op-cost>span:nth-child(2)>span{display:block;font-size:12px;color:var(--muted)}
 .op-cost strong{display:block;font-size:20px;color:var(--title);margin-top:4px;overflow-wrap:anywhere}.op-cost>svg{flex-shrink:0;color:var(--blue)}
 .ops-list-heading{justify-content:space-between;border-bottom:1px solid var(--line);padding-bottom:15px}
-.ops-list-heading p{margin:3px 0 0;font-size:12px}.ops-list-heading h3{font-size:17px}
+.ops-list-heading h3{font-size:17px}
 .ops-area .ops-toolbar{padding:11px;background:var(--alt);border-radius:12px;border:1px solid var(--line);gap:9px}
 .ops-search{display:flex;align-items:center;gap:8px;min-width:180px;flex:1;border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:0 11px;color:var(--muted)}
 .ops-search svg{flex-shrink:0}.ops-search input{min-width:0;padding:10px 0;border:0;background:transparent}
