@@ -3,6 +3,7 @@ import {installCheckout,confirm} from './checkout.js';
 import { installPlatform } from './platform.js';
 import { acessoAtivo, assinatura, instalarSaas } from './saas.js';
 import { readFile } from 'node:fs/promises';
+import { startupStep, initMigrationLedger } from './startup.js';
 import bcrypt from 'bcryptjs';
 import cors from 'cors';
 import 'dotenv/config';
@@ -38,7 +39,32 @@ pool.on('error', (err) => {
   console.error('Erro inesperado no pool PostgreSQL:', err.message);
 });
 
-await pool.query(`
+// Render precisa encontrar a porta antes de operações de banco que possam aguardar locks.
+let ready = false;
+if (process.env.TRUST_PROXY === 'true') app.set('trust proxy', 1);
+app.use(helmet());
+app.use(cors({ origin: process.env.CORS_ORIGIN || '*', credentials: false }));
+app.get('/health', async (_req, res) => {
+  if (!ready) return res.status(503).json({ok:false,service:'TechTag API',database:'starting'});
+  try {
+    await pool.query({text:'SELECT 1',query_timeout:3500});
+    res.json({ok:true,service:'TechTag API',database:'connected'});
+  } catch {
+    res.status(503).json({ok:false,service:'TechTag API',database:'unavailable'});
+  }
+});
+app.use((_req,res,next)=>ready?next():res.set('Retry-After','5').status(503).json({erro:'Servidor inicializando. Aguarde alguns instantes.'}));
+app.use(express.json({ limit: '1mb' }));
+const bootTimer=setTimeout(()=>{console.error('[startup] Prazo máximo de inicialização excedido; nenhum acesso foi liberado.');process.exit(1)},180000);
+await new Promise((resolve,reject)=>{
+  const server=app.listen(port,'0.0.0.0',()=>{console.info('[startup] HTTP ouvindo em 0.0.0.0:'+server.address().port+'; aguardando banco');resolve()});
+  server.once('error',reject);
+});
+await initMigrationLedger(pool);
+const boot=(name,sql,tracked=true)=>startupStep(pool,name,sql,{tracked});
+const migrate=async name=>boot(name,await readFile(new URL('../sql/migrations/'+name+'.sql',import.meta.url),'utf8'));
+
+await boot('base_recuperacao_senhas', `
   CREATE TABLE IF NOT EXISTS recuperacao_senhas (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     email TEXT NOT NULL,
@@ -51,21 +77,24 @@ await pool.query(`
 `);
 // Coluna opcional: se o usuário do banco não for dono da tabela, a API continua subindo (sem encerrar sessões antigas).
 let temSenhaAlterada = true;
-try { await pool.query('ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS senha_alterada_em TIMESTAMPTZ'); }
+try { await boot('base_senha_alterada', 'ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS senha_alterada_em TIMESTAMPTZ'); }
 catch (e) {
   temSenhaAlterada = false;
   console.warn('AVISO: não foi possível criar usuarios.senha_alterada_em (' + e.message + '). Rode como dono do banco: ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS senha_alterada_em TIMESTAMPTZ;');
 }
 // Tipo do equipamento (Desktop, Notebook...) usado nas telas de cadastro e detalhes.
-try { await pool.query("ALTER TABLE equipamentos ADD COLUMN IF NOT EXISTS tipo_equipamento TEXT NOT NULL DEFAULT 'Desktop'"); }
+try { await boot('base_tipo_equipamento', "ALTER TABLE equipamentos ADD COLUMN IF NOT EXISTS tipo_equipamento TEXT NOT NULL DEFAULT 'Desktop'"); }
 catch (e) { console.warn('AVISO: não foi possível criar equipamentos.tipo_equipamento (' + e.message + '). Rode como dono do banco: ALTER TABLE equipamentos ADD COLUMN IF NOT EXISTS tipo_equipamento TEXT NOT NULL DEFAULT \'Desktop\';'); }
 // Status do equipamento agora inclui "baixado": recria a restrição CHECK de bancos criados antes desta versão.
 try {
-  await pool.query('ALTER TABLE equipamentos DROP CONSTRAINT IF EXISTS equipamentos_status_check');
-  await pool.query("ALTER TABLE equipamentos ADD CONSTRAINT equipamentos_status_check CHECK (status IN ('em_uso','estoque','manutencao','baixado'))");
+  await boot('base_status_equipamento', `DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='equipamentos'::regclass AND conname='equipamentos_status_check' AND pg_get_constraintdef(oid) LIKE '%baixado%') THEN
+      ALTER TABLE equipamentos DROP CONSTRAINT IF EXISTS equipamentos_status_check;
+      ALTER TABLE equipamentos ADD CONSTRAINT equipamentos_status_check CHECK (status IN ('em_uso','estoque','manutencao','baixado'));
+    END IF;
+  END $$;`);
 } catch (e) { console.warn('AVISO: não foi possível atualizar equipamentos_status_check (' + e.message + ').'); }
 const SET_SENHA_ALTERADA = temSenhaAlterada ? 'senha_alterada_em=now(), ' : '';
-if (process.env.TRUST_PROXY === 'true') app.set('trust proxy', 1);
 
 // ---- Limite de tentativas (em memória; use Redis/gateway se houver várias instâncias) ----
 const janelas = new Map();
@@ -109,13 +138,7 @@ async function enviarEmail(para, assunto, texto, codigo) {
 const hashCodigo = (email, codigo) => createHmac('sha256', process.env.JWT_SECRET).update(`${email}:${codigo}`).digest('hex');
 const iguais = (a, b) => { const x = Buffer.from(a, 'hex'), y = Buffer.from(b, 'hex'); return x.length === y.length && timingSafeEqual(x, y); };
 
-app.use(helmet());
-app.use(cors({ origin: process.env.CORS_ORIGIN || '*', credentials: false }));
-app.use(express.json({ limit: '1mb' }));
-app.get('/health', async (_req, res) => {
-  try { await pool.query('SELECT 1'); res.json({ ok: true, service: 'TechTag API', database: 'connected' }); }
-  catch { res.status(503).json({ ok: false, service: 'TechTag API', database: 'unavailable' }); }
-});
+
 
 const asyncRoute = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 const tokenFor = user => jwt.sign({ sub: user.id, instituicaoId: user.instituicao_id, papel: user.papel }, process.env.JWT_SECRET, { expiresIn: '7d', issuer: 'techtag-api', audience: 'techtag-app' });
@@ -346,17 +369,17 @@ const resources = {
   historico: { fields: ['equipamento_id', 'hostname', 'tipo', 'titulo', 'descricao', 'autor', 'criado_em'], required: ['equipamento_id', 'hostname', 'tipo', 'titulo', 'autor'], adminDelete: true }
 };
 const trashResources = ['equipamentos','contratos','responsaveis'];
-await pool.query(`BEGIN; ${trashResources.map(t=>`ALTER TABLE ${t} ADD COLUMN IF NOT EXISTS excluido_em TIMESTAMPTZ; ALTER TABLE ${t} ADD COLUMN IF NOT EXISTS excluido_por TEXT;`).join(' ')} COMMIT;`);
-await pool.query(await readFile(new URL('../sql/migrations/001_saas.sql', import.meta.url), 'utf8'));
-await pool.query(await readFile(new URL('../sql/migrations/003_checkout.sql', import.meta.url), 'utf8'));
-await pool.query(await readFile(new URL('../sql/migrations/004_requests.sql', import.meta.url), 'utf8'));
-await pool.query(await readFile(new URL('../sql/migrations/005_direct.sql', import.meta.url), 'utf8'));
+await boot('base_lixeira',trashResources.map(t=>`ALTER TABLE ${t} ADD COLUMN IF NOT EXISTS excluido_em TIMESTAMPTZ; ALTER TABLE ${t} ADD COLUMN IF NOT EXISTS excluido_por TEXT;`).join(' '));
+await migrate('001_saas');
+await migrate('003_checkout');
+await migrate('004_requests');
+await migrate('005_direct');
 instalarSaas(app,pool,auth,asyncRoute);
 installCheckout(app,pool,auth,asyncRoute);
-await pool.query(await readFile(new URL("../sql/migrations/002_platform.sql", import.meta.url), "utf8"));
+await migrate('002_platform');
 installPlatform(app,pool,auth,asyncRoute);
-await pool.query(await readFile(new URL('../sql/migrations/006_operations.sql',import.meta.url),'utf8'));
-await pool.query(await readFile(new URL('../sql/migrations/007_contract_types.sql',import.meta.url),'utf8'));
+await migrate('006_operations');
+await migrate('007_contract_types');
 installOperations(app,pool,auth,asyncRoute);
 app.get('/api/lixeira', auth, admin, asyncRoute(async (req,res)=>{
   const plano=await assinatura(pool,req.user.instituicao_id);
@@ -375,15 +398,15 @@ async function moverLixeira(req,res,t){
 }
 app.post('/api/lixeira/:recurso/:id',auth,admin,asyncRoute(async(req,res)=>moverLixeira(req,res,req.params.recurso)));
 // Documentos privados: metadados separados para não expor caminhos no CRUD comum.
-await pool.query(`CREATE TABLE IF NOT EXISTS documentos_contratuais (
+await boot('base_documentos',`CREATE TABLE IF NOT EXISTS documentos_contratuais (
  contrato_id UUID PRIMARY KEY REFERENCES contratos(id), instituicao_id UUID NOT NULL,
  caminho TEXT NOT NULL, nome TEXT NOT NULL, tamanho INTEGER NOT NULL,
  autor TEXT NOT NULL, criado_em TIMESTAMPTZ NOT NULL DEFAULT now())`);
-await pool.query(`CREATE TABLE IF NOT EXISTS anexos_contratuais (
+await boot('base_anexos',`CREATE TABLE IF NOT EXISTS anexos_contratuais (
  id UUID PRIMARY KEY, contrato_id UUID NOT NULL REFERENCES contratos(id), instituicao_id UUID NOT NULL,
  caminho TEXT NOT NULL, nome TEXT NOT NULL, categoria TEXT NOT NULL, tamanho INTEGER NOT NULL,
  autor TEXT NOT NULL, criado_em TIMESTAMPTZ NOT NULL DEFAULT now())`);
-await pool.query('CREATE INDEX IF NOT EXISTS anexos_contrato_idx ON anexos_contratuais(instituicao_id, contrato_id)');
+await boot('base_indice_anexos','CREATE INDEX IF NOT EXISTS anexos_contrato_idx ON anexos_contratuais(instituicao_id, contrato_id)');
 const empresarial = (req,res,next) => req.user.instituicao_tipo === 'profissional' ? next() : res.status(403).json({erro:'Disponível apenas para administradores empresariais.'});
 const storage = async (method,path,body) => {
  const url=process.env.SUPABASE_URL, key=process.env.SUPABASE_SECRET_KEY;
@@ -525,5 +548,7 @@ app.use((err, req, res, _next) => { if (err instanceof z.ZodError) { const sen =
 let reconciliando=false;
 async function reconciliar(){if(reconciliando||process.env.ASAAS_SANDBOX_ENABLED!=='true'||!process.env.ASAAS_API_KEY)return;reconciliando=true;try{const {rows}=await pool.query('SELECT instituicao_id FROM saas_checkout WHERE pagamento_id IS NOT NULL ORDER BY criado_em LIMIT 100');for(const r of rows){try{await confirm(pool,r.instituicao_id);}catch(e){console.warn('Falha na reconciliacao de pagamento',r.instituicao_id);}}}catch(e){console.warn('Falha na consulta de cobrancas pendentes');}finally{reconciliando=false;}}
 setInterval(()=>void reconciliar(),60000).unref();
-app.listen(port, () => console.log(`TechTag API ouvindo na porta ${port}`));
+ready=true;
+clearTimeout(bootTimer);
+console.info('[startup] TechTag API pronta; migrations concluídas e banco conectado.');
 
