@@ -1,4 +1,5 @@
-import React from 'react';
+import React,{useState} from 'react';
+import {OperationsSummary} from './Operations';
 import {Icone} from './Icone';
 import {type Category} from './operations-shared';
 type Link={page:string;label:string;description:string;admin?:boolean};
@@ -16,5 +17,19 @@ export function OperationalNavigation({page,admin,contracts,navigate}:{page:stri
   const group=visible.find(g=>g.links.some(l=>l.page===page));
   return <nav className="op-breadcrumb" aria-label="Navegação operacional"><button onClick={()=>navigate('operacoes')} className="op-back">← Gestão operacional</button>{group&&<span aria-hidden="true"> / </span>}{group&&<span>{group.name}</span>}</nav>;
  }
- return <div className="op-hub">{visible.map(g=><section className="panel op-group" key={g.name}><h3><span className="op-group-icon"><Icone nome={g.icon}/></span>{g.name}</h3><div className="op-links">{g.links.map(l=><button key={l.page} className="op-link" onClick={()=>navigate(l.page)}><span><strong>{l.label}</strong><small>{(l.page==='contratos'||l.page==='op_aditivo')&&contracts===false?'Não incluído no plano atual':l.description}</small></span><span className="op-chevron" aria-hidden="true">›</span></button>)}</div></section>)}</div>;
+ return <div className="op-hub">{visible.map(g=><section className="panel op-group" key={g.name}>
+  <div className="op-group-heading"><span className={'op-group-icon op-group-icon-'+g.icon}><Icone nome={g.icon} tamanho={24}/></span><h3>{g.name}</h3></div>
+  <div className="op-links">{g.links.map(l=>{const locked=(l.page==='contratos'||l.page==='op_aditivo')&&contracts===false;return <button key={l.page} className={'op-link'+(locked?' op-link-locked':'')} onClick={()=>navigate(l.page)}><span><strong>{l.label}</strong><small>{locked?'Não incluído no plano atual':l.description}</small></span><Icone nome={locked?'cadeado':'direita'} tamanho={18}/></button>})}</div>
+ </section>)}</div>;
+}
+
+export function OperationalHub({admin,contracts,token,navigate}:{admin:boolean;contracts?:boolean;token:string;navigate:(page:string)=>void}){
+ const [view,setView]=useState<'modules'|'indicators'>('modules');
+ const indicators=admin&&view==='indicators';
+ return <div className="ops-area operational-hub">
+  {admin&&<div className="op-hub-toolbar">
+   <div className="op-hub-tabs" role="group" aria-label="Seções de gestão operacional"><button type="button" aria-pressed={!indicators} onClick={()=>setView('modules')}><Icone nome="mais" tamanho={18}/> Módulos</button><button type="button" aria-pressed={indicators} onClick={()=>setView('indicators')}><Icone nome="chip" tamanho={18}/> Indicadores</button></div>
+  </div>}
+  {indicators?<OperationsSummary token={token} onNavigate={navigate}/>:<OperationalNavigation page="operacoes" admin={admin} contracts={contracts} navigate={navigate}/>}
+ </div>;
 }
