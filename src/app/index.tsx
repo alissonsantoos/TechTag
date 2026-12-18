@@ -2181,7 +2181,7 @@ function TelaInicial() {
     </ScrollView></SafeAreaView>;
   }
 
-  if (API_CENTRAL_ATIVA && usuarioLogado && operacoesIdentidade===identidadePlano) return <OperationsMobile key={identidadePlano} admin={isAdmin} dark={escuro} onClose={()=>setOperacoesIdentidade('')} onNavigate={dest=>{if(dest==='contratos'&&!planoMobile?.assinatura?.contratos){Alert.alert('Recurso indisponível','Seu plano não inclui contratos.');return;}setOperacoesIdentidade('');setMenuAberto(false);if(dest==='lista'||dest==='contratos')irPara(dest);else{if(dest==='historico')setEquipamentoSelecionado(null);navegarPara(dest);}}}/>;
+  if (API_CENTRAL_ATIVA && usuarioLogado && operacoesIdentidade===identidadePlano) return <OperationsMobile key={identidadePlano} admin={isAdmin} dark={escuro} contractsEnabled={!!planoMobile?.assinatura?.contratos} onClose={()=>setOperacoesIdentidade('')} onNavigate={dest=>{if(dest==='contratos'&&!planoMobile?.assinatura?.contratos){Alert.alert('Recurso indisponível','Seu plano não inclui contratos.');return;}setOperacoesIdentidade('');setMenuAberto(false);if(dest==='lista'||dest==='contratos')irPara(dest);else{if(dest==='historico')setEquipamentoSelecionado(null);navegarPara(dest);}}}/>;
 
   if (tela === 'login') {
     return (
@@ -2834,7 +2834,7 @@ function TelaInicial() {
                 <View style={e.iconeQuadro}><Icone nome="cartaoContrato" tamanho={20} /></View>
                 <View style={e.contratoDados}>
                   <Text style={e.contratoFornecedor} numberOfLines={1}>{c.fornecedor}</Text>
-                  <Text style={e.contratoNumero} numberOfLines={1}>{contractTypeLabel(c.tipo_contrato)} • {c.numero} • até {dataApiParaTela(c.data_vencimento) || '—'}</Text>
+                  <Text style={e.contratoNumero} numberOfLines={2}>{contractTypeLabel(c.tipo_contrato)} · {c.numero}</Text><Text style={e.contratoNumero} numberOfLines={1}>Até {dataApiParaTela(c.data_vencimento) || '—'}</Text>
                   <View style={e.contratoLinhaPrazo}>
                     <Icone nome="relogio" cor={textoStatus(dias)} tamanho={14} />
                     <Text style={[e.contratoPrazo, { color: textoStatus(dias), marginTop: 0, marginLeft: 5 }]}>{textoPrazo(dias)}</Text>
