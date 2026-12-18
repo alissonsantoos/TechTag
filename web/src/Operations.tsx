@@ -23,13 +23,13 @@ function RefPicker({type,token,value,onChange}:{type:Ref;token:string;value:stri
   useEffect(()=>{let live=true;setError('');const timer=setTimeout(()=>api<Catalog>(root+'/catalogo?tipo='+type+'&q='+encodeURIComponent(search),token).then(r=>{if(live)setData(r)}).catch(e=>{if(live)setError(errorText(e))}),250);return()=>{live=false;clearTimeout(timer)}},[type,token,search]);
   return <div className="ops-field"><label>{refLabels[type]}</label><input aria-label={'Pesquisar '+refLabels[type]} value={search} onChange={e=>{setSearch(e.target.value);onChange('')}} placeholder="Pesquisar pelo nome ou número"/><select required aria-label={refLabels[type]} value={value} onChange={e=>onChange(e.target.value)}><option value="">Selecione</option>{data.itens.map(r=><option key={r.id} value={r.id}>{r.nome}</option>)}</select>{data.mais&&<small>Refine a pesquisa para ver mais opções.</small>}{error&&<small role="alert">{error}</small>}</div>;
 }
-export function OperationsSummary({token,onOpen}:{token:string;onOpen:()=>void}){
+export function OperationsSummary({token,onOpen}:{token:string;onOpen?:()=>void}){
   const [data,setData]=useState<Summary|null>(null),[error,setError]=useState('');
   useEffect(()=>{let live=true;api<Summary>(root+'/resumo',token).then(v=>{if(live)setData(v)}).catch(e=>{if(live)setError(errorText(e))});return()=>{live=false}},[token]);
   if(error)return <section className="panel ops-summary"><p>{error}</p></section>;
   if(!data)return <p>Carregando indicadores operacionais…</p>;
   const metrics=[['Manutenções abertas',data.manutencoes_abertas],['Licenças a vencer / vencidas',data.licencas_alerta],['Garantias a vencer / vencidas',data.garantias_alerta],['Termos pendentes',data.termos_pendentes],['Prazos em atraso',data.atrasados],['Aquisições registradas',brl(data.aquisicoes_centavos)],['Manutenções concluídas (custos)',brl(data.manutencao_centavos)]];
-  return <section className="panel ops-summary"><div className="ops-heading"><h3>Indicadores operacionais</h3><button onClick={onOpen}>Abrir gestão operacional</button></div><div className="ops-metrics">{metrics.map(([k,v])=><article key={k}><small>{k}</small><strong>{v}</strong></article>)}</div>{data.localizacoes.length>0&&<><h4>Ativos por localização (até 20)</h4><div className="ops-bars">{data.localizacoes.map(r=><div key={r.localizacao}><span>{r.localizacao}</span><progress value={r.total} max={Math.max(...data.localizacoes.map(x=>x.total))}/><strong>{r.total}</strong></div>)}</div></>}</section>;
+  return <section className="panel ops-summary"><div className="ops-heading"><h3>Indicadores operacionais</h3>{onOpen&&<button onClick={onOpen}>Abrir gestão operacional</button>}</div><div className="ops-metrics">{metrics.map(([k,v])=><article key={k}><small>{k}</small><strong>{v}</strong></article>)}</div>{data.localizacoes.length>0&&<><h4>Ativos por localização (até 20)</h4><div className="ops-bars">{data.localizacoes.map(r=><div key={r.localizacao}><span>{r.localizacao}</span><progress value={r.total} max={Math.max(...data.localizacoes.map(x=>x.total))}/><strong>{r.total}</strong></div>)}</div></>}</section>;
 }
 export function Operations({session}:{session:Sessao}){
   const admin=session.usuario.papel==='admin',token=session.token;
@@ -51,7 +51,7 @@ export function Operations({session}:{session:Sessao}){
   }catch(e){setError(errorText(e))}finally{setSaving(false)}}
   async function readAudit(r:OpsRow){setAudit([]);try{const v=await api<{acao:string;usuario_id:string;criado_em:string;posterior:{estado:string}}[]>(root+'/'+r.id+'/auditoria',token);setAudit(v.map(x=>new Date(x.criado_em).toLocaleString('pt-BR')+' · '+x.acao+' · '+statusLabels[x.posterior.estado]+' · '+x.usuario_id))}catch(e){setError(errorText(e))}}
   return <div className="ops-area">
-    {admin&&<OperationsSummary key={version} token={token} onOpen={()=>{setDraft(null);setDetail(null)}}/>}
+    {admin&&<OperationsSummary key={version} token={token}/>}
     <section className="panel">
       <nav className="ops-tabs" aria-label="Gestão operacional">{(admin?categories:['termo'] as Category[]).map(c=><button type="button" key={c} disabled={saving} aria-pressed={cat===c} onClick={()=>switchCat(c)}>{specs[c].label}</button>)}</nav>
       <div className="ops-heading"><h3>{spec.label}</h3>{admin&&<button className="primary" onClick={()=>start()} disabled={saving}>Novo registro</button>}</div>
