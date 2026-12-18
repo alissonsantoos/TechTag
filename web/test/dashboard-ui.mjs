@@ -11,7 +11,7 @@ const data=[
   {id:'1',hostname:'NOTE-001',status:'em_uso',tipo_equipamento:'Notebook',tipo:'Proprio'},
   {id:'2',hostname:'NOTE-002',status:'em_uso',tipo_equipamento:'Notebook',tipo:'Proprio'},
   {id:'3',hostname:'PC-003',status:'estoque',tipo_equipamento:'Desktop',tipo:'Proprio'},
-  {id:'4',hostname:'PC-004',status:'manutencao',tipo_equipamento:'Desktop',tipo:'Proprio'},
+  {id:'4',hostname:'PC-004',status:'manutencao',tipo_equipamento:'Desktop',tipo:'Locado',empresa_locadora:'Locadora teste',patrimonio:'',serie:'SN-04'},
   {id:'5',hostname:'MON-005',status:'baixado',tipo_equipamento:'Monitor',tipo:'Proprio'}
 ];
 const summary={manutencoes_abertas:1,licencas_alerta:2,garantias_alerta:3,termos_pendentes:1,atrasados:2,aquisicoes_centavos:'245000',manutencao_centavos:'18000',localizacoes:[{localizacao:'Laboratório 01',total:3},{localizacao:'Administração',total:2}]};
@@ -22,6 +22,7 @@ try{
  async function login(role,rows,contracts,width=1440){
   const page=await browser.newPage({viewport:{width,height:1000}});
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  const inventory=rows.map(r=>({...r,resultado:null,conferido_em:null,observacoes:null}));
   await page.route('**/api/**',async route=>{
    const path=new URL(route.request().url()).pathname;
    let body=[];
@@ -29,6 +30,12 @@ try{
    else if(path==='/api/saas/assinatura')body={ativa:true,assinatura:{codigo:'professional',contratos:contracts,documentos:contracts}};
    else if(path==='/api/platform/access')body={allowed:false};
    else if(path==='/api/equipamentos')body=rows;
+   else if(path==='/api/operacoes/inventario/cadastro')body=inventory;
+   else if(path==='/api/operacoes/inventario/conferir'){
+     const payload=route.request().postDataJSON();const found=inventory.find(x=>x.id===payload.equipamento_id);
+     assert.ok(found);assert.equal(found.tipo,'Locado');assert.equal(payload.resultado,'conferido');
+     found.resultado=payload.resultado;found.conferido_em=new Date().toISOString();found.observacoes=payload.observacoes;body={id:payload.id};
+   }
    else if(path==='/api/operacoes/resumo')body=summary;
    else if(path==='/api/operacoes/catalogo')body={itens:[],mais:false};
    else if(path==='/api/operacoes')body={itens:[],mais:false};
@@ -65,6 +72,23 @@ try{
  await page.getByRole('form',{name:'Novo registro'}).waitFor();
  assert.ok(await page.getByLabel('Título',{exact:true}).isVisible());
  await page.screenshot({path:'test-output/manutencao.png',fullPage:true});
+ await page.getByRole('button',{name:'← Gestão operacional'}).click();
+ await page.getByRole('button',{name:/Conferência de inventário/}).click();
+ await page.getByRole('heading',{name:'Inventário de equipamentos'}).waitFor();
+ await page.getByText('5 de 5 equipamentos',{exact:true}).waitFor();
+ assert.ok(await page.getByRole('row').filter({hasText:'PC-004'}).getByText('Locado',{exact:true}).isVisible());
+ await page.getByLabel('Filtrar propriedade').selectOption('Locado');
+ await page.getByText('1 de 5 equipamentos',{exact:true}).waitFor();
+ assert.equal(await page.getByRole('button',{name:'Conferir NOTE-001'}).count(),0);
+ await page.getByRole('button',{name:'Conferir PC-004'}).click();
+ await page.getByRole('form',{name:'Registrar conferência'}).waitFor();
+ await page.getByRole('button',{name:'Registrar conferência',exact:true}).click();
+ await page.getByText('Conferência registrada para PC-004.').waitFor();
+ await page.getByRole('row').filter({hasText:'PC-004'}).getByText('Conferido',{exact:true}).waitFor();
+ await page.screenshot({path:'test-output/inventario.png',fullPage:true});
+ await page.getByRole('button',{name:'Histórico e importações'}).click();
+ await page.getByRole('heading',{name:'Registros de conferência'}).waitFor();
+ assert.equal(await page.getByRole('button',{name:'Novo registro',exact:true}).count(),0);
  assert.deepEqual(errors,[]);
  await page.close();
  const member=await login('membro',[],false,390);
