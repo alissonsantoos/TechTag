@@ -30,6 +30,11 @@ try{
    else if(path==='/api/saas/assinatura')body={ativa:true,assinatura:{codigo:'professional',contratos:contracts,documentos:contracts}};
    else if(path==='/api/platform/access')body={allowed:false};
    else if(path==='/api/equipamentos')body=rows;
+   else if(path==='/api/equipamentos/importacao'){
+    assert.equal(new URL(route.request().url()).searchParams.get('modo'),'inventario');const payload=route.request().postDataJSON();
+    body=payload.map(r=>{assert.equal(r.atualizar,false);return {id:r.id,result:r.data.hostname==='PC-004'?'Já cadastrado':'Importado'}});
+    assert.equal(payload[1].data.patrimonio,'N-100');
+   }
    else if(path==='/api/operacoes/inventario/cadastro')body=inventory;
    else if(path==='/api/operacoes/inventario/conferir'){
      const payload=route.request().postDataJSON();const found=inventory.find(x=>x.id===payload.equipamento_id);
@@ -87,7 +92,18 @@ try{
  await page.getByText('Conferência registrada para PC-004.').waitFor();
  await page.getByRole('row').filter({hasText:'PC-004'}).getByText('Conferido',{exact:true}).waitFor();
  await page.screenshot({path:'test-output/inventario.png',fullPage:true});
- await page.getByRole('button',{name:'Histórico e importações'}).click();
+ const csvPromise=page.waitForEvent('download');
+ await page.getByRole('button',{name:'Exportar CSV',exact:true}).click();
+ assert.equal((await csvPromise).suggestedFilename(),'TechTag-inventario.csv');
+ const excelPromise=page.waitForEvent('download');
+ await page.getByRole('button',{name:'Exportar Excel',exact:true}).click();
+ assert.equal((await excelPromise).suggestedFilename(),'TechTag-inventario.xlsx');
+ await page.getByRole('button',{name:'Importar equipamentos',exact:true}).click();
+ await page.getByLabel('Arquivos de equipamentos').setInputFiles({name:'inventario.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify([{hostname:'PC-004'},{hostname:'NOVO',tipo:'Proprio',tipo_equipamento:'Desktop',patrimonio:'N-100'}]))});
+ await page.getByRole('button',{name:'Processar 2 registros'}).click();
+ await page.getByText('2 registros · 1 cadastrados · 1 já cadastrados · 0 pendentes · 0 para revisar',{exact:true}).waitFor();
+ await page.getByRole('button',{name:'Fechar',exact:true}).last().click();
+ await page.getByRole('button',{name:'Histórico de conferências'}).click();
  await page.getByRole('heading',{name:'Registros de conferência'}).waitFor();
  assert.equal(await page.getByRole('button',{name:'Novo registro',exact:true}).count(),0);
  assert.deepEqual(errors,[]);
