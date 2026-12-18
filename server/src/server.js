@@ -1,3 +1,4 @@
+import {installOperations} from './operations.js';
 import {installCheckout,confirm} from './checkout.js';
 import { installPlatform } from './platform.js';
 import { acessoAtivo, assinatura, instalarSaas } from './saas.js';
@@ -129,8 +130,9 @@ const auth = asyncRoute(async (req, res, next) => {
     if (alterada && payload.iat < Math.floor(new Date(alterada).getTime() / 1000)) return res.status(401).json({ erro: 'Sua senha foi alterada. Entre novamente.' });
     req.user = q.rows[0];
     const path=req.path;
-    if (/^\/api\/(equipamentos|contratos|responsaveis|historico|lixeira|equipe)(\/|$)/.test(path)) {
+    if (/^\/api\/(equipamentos|contratos|responsaveis|historico|lixeira|equipe|operacoes)(\/|$)/.test(path)) {
       const a=await assinatura(pool,req.user.instituicao_id);
+      req.plano=a;
       if (!acessoAtivo(a) && !['/api/equipe/sair','/api/equipe/entrar'].includes(path)) return res.status(403).json({erro:'Assinatura inativa. Consulte seu plano.'});
       if ((path.startsWith('/api/contratos') || path.startsWith('/api/lixeira/contratos/')) && !a?.contratos) return res.status(403).json({erro:'Contratos não incluídos no plano.'});
       if (path.includes('/documento') && !a?.documentos) return res.status(403).json({erro:'Documentos não incluídos no plano.'});
@@ -351,6 +353,8 @@ instalarSaas(app,pool,auth,asyncRoute);
 installCheckout(app,pool,auth,asyncRoute);
 await pool.query(await readFile(new URL("../sql/migrations/002_platform.sql", import.meta.url), "utf8"));
 installPlatform(app,pool,auth,asyncRoute);
+await pool.query(await readFile(new URL('../sql/migrations/006_operations.sql',import.meta.url),'utf8'));
+installOperations(app,pool,auth,asyncRoute);
 app.get('/api/lixeira', auth, admin, asyncRoute(async (req,res)=>{
   const plano=await assinatura(pool,req.user.instituicao_id);
   const results=await Promise.all(trashResources.filter(t=>t!=='contratos'||plano?.contratos).map(async t=> (await pool.query(`SELECT *, '${t}' AS recurso FROM ${t} WHERE instituicao_id=$1 AND excluido_em IS NOT NULL`,[req.user.instituicao_id])).rows));
@@ -519,3 +523,4 @@ let reconciliando=false;
 async function reconciliar(){if(reconciliando||process.env.ASAAS_SANDBOX_ENABLED!=='true'||!process.env.ASAAS_API_KEY)return;reconciliando=true;try{const {rows}=await pool.query('SELECT instituicao_id FROM saas_checkout WHERE pagamento_id IS NOT NULL ORDER BY criado_em LIMIT 100');for(const r of rows){try{await confirm(pool,r.instituicao_id);}catch(e){console.warn('Falha na reconciliacao de pagamento',r.instituicao_id);}}}catch(e){console.warn('Falha na consulta de cobrancas pendentes');}finally{reconciliando=false;}}
 setInterval(()=>void reconciliar(),60000).unref();
 app.listen(port, () => console.log(`TechTag API ouvindo na porta ${port}`));
+
