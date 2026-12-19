@@ -4,7 +4,7 @@ export type NomeIcone =
   | 'home' | 'monitor' | 'qr' | 'arquivo' | 'mais' | 'busca' | 'filtro' | 'sino' | 'menu' | 'direita' | 'esquerda' | 'baixo'
   | 'usuario' | 'usuarios' | 'telefone' | 'email' | 'cadeado' | 'olho' | 'olhoFechado' | 'calendario' | 'copiar'
   | 'editar' | 'alerta' | 'info' | 'mais2' | 'check' | 'fechar' | 'raio' | 'sair' | 'engrenagem' | 'relogio' | 'ferramenta'
-  | 'transferir' | 'predio' | 'etiqueta' | 'hash' | 'chip' | 'baixar' | 'lixeira' | 'cartaoContrato' | 'lua';
+  | 'grafico' | 'transferir' | 'predio' | 'etiqueta' | 'hash' | 'chip' | 'baixar' | 'lixeira' | 'cartaoContrato' | 'lua';
 
 type Props = { nome: NomeIcone; tamanho?: number; cor?: string; espessura?: number };
 
@@ -14,6 +14,7 @@ export function Icone({ nome, tamanho = 22, cor: corProp, espessura = 2 }: Props
   const tr = { stroke: cor, strokeWidth: espessura, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, fill: 'none' };
   let corpo: React.ReactNode = null;
   switch (nome) {
+    case 'grafico': corpo = (<><path {...tr} d="M3 3v18h18M8 16v-5m5 5V6m5 10V9"/></>); break;
     case 'home': corpo = (<><path {...tr} d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /><polyline {...tr} points="9 22 9 12 15 12 15 22" /></>); break;
     case 'monitor': corpo = (<><rect {...tr} x="2" y="3" width="20" height="14" rx="2" /><line {...tr} x1="8" y1="21" x2="16" y2="21" /><line {...tr} x1="12" y1="17" x2="12" y2="21" /></>); break;
     case 'qr': corpo = (<><rect {...tr} x="3" y="3" width="7" height="7" rx="1" /><rect {...tr} x="14" y="3" width="7" height="7" rx="1" /><rect {...tr} x="3" y="14" width="7" height="7" rx="1" /><path {...tr} d="M14 14h3v3h-3z M20 14v.01 M20 17h1v4h-4v-1 M14 20v1" /></>); break;
