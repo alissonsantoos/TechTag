@@ -233,3 +233,26 @@
  .op-demand{padding:8px}
  .op-priority-copy h4{font-size:14px}
 }
+
+/* Fit the Web header on narrow iPhone viewports without hiding actions. */
+@media(max-width:560px){
+ .workspace>header{gap:6px}
+ .workspace .header-start{flex:1;min-width:0;gap:8px}
+ .workspace .header-start .hamburger{flex-shrink:0}
+ .workspace .institution{flex:1;min-width:0;gap:6px}
+ .workspace .institution>div{min-width:0}
+ .workspace .institution>svg{flex-shrink:0}
+ .workspace .institution small,.workspace .institution strong{letter-spacing:0;overflow-wrap:anywhere;white-space:normal}
+ .workspace .header-actions{flex-shrink:0;gap:4px}
+ .workspace .header-actions .profile-link{gap:0}
+}
+@media(max-width:360px){
+ .workspace>header{padding:8px}
+ .workspace .header-start{gap:6px}
+ .workspace .header-start .hamburger{min-width:40px;min-height:40px;padding:6px}
+ .workspace .institution>svg{display:none}
+ .workspace .header-actions{gap:3px}
+ .workspace .header-actions button{min-width:38px;min-height:40px;padding:7px}
+ .workspace .header-actions .avatar{width:25px;height:25px}
+ .workspace .content{padding-inline:12px}
+}
