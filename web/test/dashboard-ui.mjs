@@ -132,7 +132,8 @@ try{
  await mobileAdmin.page.getByRole('button',{name:'Alternar tema'}).click();
  assert.equal(await mobileAdmin.page.locator('html').getAttribute('data-theme'),'dark');
  await mobileAdmin.page.setViewportSize({width:320,height:850});
- assert.ok(await mobileAdmin.page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),'Indicadores em 320px com tema escuro');
+ const overflow=await mobileAdmin.page.evaluate(()=>({width:document.documentElement.scrollWidth,viewport:window.innerWidth,elements:[...document.querySelectorAll('body *')].filter(el=>el.getBoundingClientRect().right>window.innerWidth+1&&getComputedStyle(el).position!=='fixed').slice(0,10).map(el=>({tag:el.tagName,class:el.className?.baseVal||el.className,right:el.getBoundingClientRect().right}))}));
+ assert.ok(overflow.width<=overflow.viewport+1,'Indicadores em 320px com tema escuro: '+JSON.stringify(overflow));
  await mobileAdmin.page.screenshot({path:'test-output/indicadores-mobile-dark.png',fullPage:true});
  await mobileAdmin.page.getByRole('button',{name:'Módulos',exact:true}).click();
  assert.ok(await mobileAdmin.page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),'Módulos em 320px com tema escuro');
