@@ -13,15 +13,15 @@ function tabRecord():Stored|null{
 function rememberedRecord():Stored|null{
  try{const raw=localStorage.getItem(REMEMBER_KEY);if(!raw)return null;const data=JSON.parse(raw);return typeof data.token==='string'&&Number.isFinite(data.expiresAt)?data:null}catch{return null}
 }
-function valid(record:Stored|null):record is Stored{return !!record&&Number.isFinite(record.expiresAt)&&record.expiresAt>Date.now()&&(tokenExpiry(record.token)??Infinity)>Date.now()}
+function valid(record:Stored|null):boolean{return !!record&&Number.isFinite(record.expiresAt)&&record.expiresAt>Date.now()&&(tokenExpiry(record.token)??Infinity)>Date.now()}
 function writeTab(r:Stored){try{sessionStorage.setItem(SESSION_KEY,r.token);sessionStorage.setItem(EXPIRY_KEY,String(r.expiresAt))}catch{/* Storage may be unavailable. */}}
 function clearTab(){try{sessionStorage.removeItem(SESSION_KEY);sessionStorage.removeItem(EXPIRY_KEY)}catch{/* Storage is optional. */}}
 function clearRemembered(token?:string|null){try{if(!token||rememberedRecord()?.token===token)localStorage.removeItem(REMEMBER_KEY)}catch{/* Storage is optional. */}}
 export function readSessionToken():string|null{
  const tab=tabRecord(),remembered=rememberedRecord();
- if(valid(tab)){writeTab(tab);return tab.token}
+ if(tab&&valid(tab)){writeTab(tab);return tab.token}
  if(tab){clearTab();clearRemembered(tab.token);return null}
- if(valid(remembered)){writeTab(remembered);return remembered.token}
+ if(remembered&&valid(remembered)){writeTab(remembered);return remembered.token}
  if(remembered)clearRemembered(remembered.token);
  return null;
 }
