@@ -1,6 +1,6 @@
 import {documentMask} from './masks';
 import {useEffect,useState,useRef} from 'react';
-import {CheckoutPending,PaymentAvailability,type PaymentStatus,type PendingInvoice,type CheckoutResult} from './CheckoutPending';
+import {CheckoutPending,PaymentAvailability,useAutoPaymentCheck,type PaymentStatus,type PendingInvoice,type CheckoutResult} from './CheckoutPending';
 import {api} from './api';
 import {Subscription} from './Subscription';
 import {Plan,PlanFeatures,money} from './PlanCard';
@@ -8,53 +8,57 @@ type Inst={id:string;nome:string;tipo:string;plano_codigo:string;status:string;e
 type Payment={pagamento_id:string;plano_codigo:string;valor_centavos:number;confirmado_em:string};
 export function Commercial({token,refresh,admin,onUpdated}:{token:string;refresh:number;admin:boolean;onUpdated:()=>void}){
  const [payments,setPayments]=useState<Payment[]>([]);
- const [plans,setPlans]=useState<Plan[]>([]),[current,setCurrent]=useState(''),[invoice,setInvoice]=useState<PendingInvoice|null>(null),[selected,setSelected]=useState<Plan|null>(null),[cpf,setCpf]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[revision,setRevision]=useState(0),[notice,setNotice]=useState(''),[loaded,setLoaded]=useState(false),[paymentStatus,setPaymentStatus]=useState<PaymentStatus|null>(null),[refreshing,setRefreshing]=useState(true);
- const loadSeq=useRef(0),confirmRef=useRef<HTMLElement>(null);
+ const [plans,setPlans]=useState<Plan[]>([]),[current,setCurrent]=useState(''),[invoice,setInvoice]=useState<PendingInvoice|null>(null),[selected,setSelected]=useState<Plan|null>(null),[cpf,setCpf]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[revision,setRevision]=useState(0),[notice,setNotice]=useState(''),[loaded,setLoaded]=useState(false),[paymentStatus,setPaymentStatus]=useState<PaymentStatus|null>(null),[refreshing,setRefreshing]=useState(true),[currentActive,setCurrentActive]=useState(false),[currentStatus,setCurrentStatus]=useState(''),[lastChecked,setLastChecked]=useState<number>();
+ const loadSeq=useRef(0),confirmRef=useRef<HTMLElement>(null),inFlight=useRef(false),previousPlan=useRef<string|null>(null);
  async function load(){
   const seq=++loadSeq.current;setRefreshing(true);
   try{
-   const [p,a]=await Promise.all([api<Plan[]>('/api/saas/planos'),api<{assinatura:{codigo:string}|null}>('/api/saas/assinatura',token)]);
+   const [p,a]=await Promise.all([api<Plan[]>('/api/saas/planos'),api<{ativa:boolean;assinatura:{codigo:string;status:string;expira_em:string|null}|null}>('/api/saas/assinatura',token)]);
    if(seq!==loadSeq.current)return;
-   setPlans(p);setCurrent(a.assinatura?.codigo||'');
+   const signature=JSON.stringify([a.assinatura?.codigo,a.assinatura?.status,a.assinatura?.expira_em,a.ativa]);const changed=previousPlan.current!==null&&previousPlan.current!==signature;;
+   setPlans(p);setCurrent(a.assinatura?.codigo||'');setCurrentActive(a.ativa);setCurrentStatus(a.assinatura?.status||'');
    if(admin){
     const [paymentRows,checkout,status]=await Promise.all([api<Payment[]>('/api/saas/pagamentos',token),api<PendingInvoice|null>('/api/saas/checkout',token),api<PaymentStatus>('/api/saas/checkout/status',token).catch(()=>null)]);
     if(seq!==loadSeq.current)return;
     setPayments(paymentRows);setInvoice(checkout);setPaymentStatus(status);if(checkout)setSelected(null);
    }
-   setLoaded(true);
+   setLoaded(true);previousPlan.current=signature;
+   if(changed){if(a.ativa)setNotice('Assinatura atualizada e acesso confirmado.');onUpdated()}
   }catch(e){if(seq===loadSeq.current){setLoaded(false);setError((e as Error).message)}}finally{if(seq===loadSeq.current)setRefreshing(false)}
  }
  useEffect(()=>{if(!busy)void load();return()=>{loadSeq.current++}},[token,refresh,revision,busy]);
  const available=paymentStatus?.configurado===true;
  const retry=()=>{setError('');setNotice('');setRevision(v=>v+1)};
  async function change(action:'create'|'verify'|'cancel'='create'){
-  if(busy||!admin||!loaded||refreshing)return;
-  if(action==='create'?(!selected||!!invoice||(selected.codigo!=='free'&&!available)):!available)return;
+  if(inFlight.current||busy||!admin||!loaded||refreshing)return;
+  if(action==='create'?(!selected||!!invoice||currentStatus==='suspensa'||currentStatus==='cancelada'||(selected.codigo!=='free'&&!available)):!available)return;
+  inFlight.current=true;
+  if(action!=='create')setLastChecked(Date.now());
   loadSeq.current++;
   setBusy(true);setError('');setNotice('');
   try{
    const path=action==='verify'?'/api/saas/checkout/confirmar':action==='cancel'?'/api/saas/checkout/cancelar':'/api/saas/checkout';
    const r=await api<CheckoutResult>(path,token,action==='create'?{plano:selected?.codigo,cpfCnpj:cpf.replace(/\D/g,'')||undefined}:{});
-   if(r.ativa){setSelected(null);setInvoice(null);setNotice('Assinatura atualizada.');onUpdated()}
+   if(r.ativa){previousPlan.current=null;setSelected(null);setInvoice(null);setNotice('Assinatura atualizada.');onUpdated()}
    else if(r.liberada){setInvoice(null);setSelected(null);setNotice(r.mensagem||'Você já pode escolher outro plano.')}
    else{setNotice(r.mensagem||'Cobrança aguardando confirmação.');setInvoice({url:r.url??invoice?.url??null,plano_codigo:r.plano_codigo||invoice?.plano_codigo||selected?.codigo||''});setSelected(null)}
-  }catch(e){setError((e as Error).message)}finally{setBusy(false)}
+  }catch(e){setError((e as Error).message)}finally{inFlight.current=false;setBusy(false)}
  }
- useEffect(()=>{if(!invoice||busy||!available)return;const t=setInterval(()=>setRevision(v=>v+1),15000);return()=>clearInterval(t)},[invoice?.plano_codigo,invoice?.url,busy,token,available]);
+ useAutoPaymentCheck(!!invoice&&available&&loaded&&admin,()=>void change('verify'));
  useEffect(()=>{if(selected&&!invoice)confirmRef.current?.scrollIntoView({block:'nearest',behavior:'auto'})},[selected,invoice]);
  return <div className="commercial billing-page">
   <Subscription token={token} refresh={refresh+revision}/>
   {admin&&<PaymentAvailability status={paymentStatus} refreshing={refreshing||busy} refresh={retry}/>}
   {error&&<p className="error billing-message" role="alert">{error}</p>}{notice&&<p className="success billing-message" role="status">{notice}</p>}
-  {invoice&&admin&&<CheckoutPending invoice={invoice} available={available&&loaded} busy={busy||refreshing} verify={()=>void change('verify')} cancel={()=>void change('cancel')}/>}
+  {invoice&&admin&&<CheckoutPending invoice={invoice} lastChecked={lastChecked} available={available&&loaded} busy={busy||refreshing} verify={()=>void change('verify')} cancel={()=>void change('cancel')}/>}
   <section className="billing-plans" aria-label="Comparar planos">
-   <div className="billing-heading"><h3>Planos e preços</h3><p>{invoice?'Resolva a contratação pendente para trocar de plano.':admin?'Escolha o plano adequado à sua instituição.':'A contratação é gerenciada pelo administrador da sua instituição.'}</p></div>
+   <div className="billing-heading"><h3>Planos e preços</h3><p>{currentStatus==='suspensa'||currentStatus==='cancelada'?'A assinatura está bloqueada pela administração da plataforma.':invoice?'Resolva a contratação pendente para trocar de plano.':admin?'Escolha o plano adequado à sua instituição.':'A contratação é gerenciada pelo administrador da sua instituição.'}</p></div>
    <div className="plan-grid">{plans.map(p=>{
-    const isCurrent=current===p.codigo,blocked=!!invoice||(!available&&p.codigo!=='free');
+    const isCurrent=current===p.codigo,blocked=!!invoice||(!available&&p.codigo!=='free')||currentStatus==='suspensa'||currentStatus==='cancelada';
     return <article className={'plan-card '+(isCurrent?'current-plan':'')} key={p.codigo}>
      <div className="plan-top"><h3>{p.nome}</h3>{isCurrent&&<span className="plan-tag">Plano atual</span>}</div>
      <strong className="billing-price">{money(p.preco_centavos)} <small>/ mês</small></strong><PlanFeatures p={p}/>
-     <button className={isCurrent?'billing-current':'primary'} disabled={!admin||!loaded||busy||refreshing||blocked||!current||isCurrent} onClick={()=>{setSelected(p);setCpf('')}}>{isCurrent?'Seu plano':invoice?'Aguardando verificação':p.codigo==='free'?'Alterar para gratuito':!available?'Pagamento indisponível':'Contratar plano'}</button>
+     <button className={isCurrent?'billing-current':'primary'} disabled={!admin||!loaded||busy||refreshing||blocked||!current||(isCurrent&&currentActive)} onClick={()=>{setSelected(p);setCpf('')}}>{isCurrent&&currentActive?'Seu plano':invoice?'Aguardando verificação':currentStatus==='suspensa'||currentStatus==='cancelada'?'Acesso bloqueado':!available&&p.codigo!=='free'?'Pagamento indisponível':isCurrent?'Renovar plano':p.codigo==='free'?'Alterar para gratuito':'Contratar plano'}</button>
     </article>
    })}</div>
   </section>
