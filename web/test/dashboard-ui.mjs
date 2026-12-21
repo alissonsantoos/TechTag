@@ -19,10 +19,10 @@ try{
  for(let i=0;i<50;i++){try{if((await fetch(root)).ok)break}catch{}if(i===49)throw Error('Preview não iniciou');await delay(100)}
  await mkdir('test-output',{recursive:true});
  browser=await chromium.launch({headless:true});
- async function login(role,rows,contracts,width=1440){
+ async function login(role,rows,contracts,width=1440,remember=false){
   const page=await browser.newPage({viewport:{width,height:1000}});
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
-  const state={logins:0,checks:0,authStatus:200,subscriptionStatus:200,paths:[],delayEquipment:0,invoice:null,paymentConfigured:true};
+  const state={logins:0,checks:0,authStatus:200,subscriptionStatus:200,paths:[],delayEquipment:0,invoice:null,paymentConfigured:true,plan:'professional',active:true,planExpiry:null,paymentOutcome:'release',remember};
   const profile={usuario:{id:role,nome:'Usuário de teste',email:'ci@example.com',papel:role},instituicao:{id:'demo',nome:'Instituição de teste',tipo:'profissional'}};
   const inventory=rows.map(r=>({...r,resultado:null,conferido_em:null,observacoes:null}));
   await page.route('**/api/**',async route=>{
@@ -30,14 +30,17 @@ try{
    state.paths.push(path);
    if(path==='/api/equipamentos'&&state.delayEquipment)await delay(state.delayEquipment);
    let body=[],status=200;
-   if(path==='/api/auth/login'){state.logins++;body={token:'simulado',...profile}}
+   if(path==='/api/auth/login'){state.logins++;assert.equal(route.request().postDataJSON().sessao,remember?'web_persistente':'web');body={token:'simulado',...profile}}
    else if(path==='/api/auth/me'){state.checks++;assert.equal(route.request().headers().authorization,'Bearer simulado');status=state.authStatus;body=status===200?profile:{erro:status===401?'Sessão inválida':'Servidor indisponível'}}
-   else if(path==='/api/saas/assinatura'){status=state.subscriptionStatus;body=status===200?{ativa:true,assinatura:{codigo:'professional',nome:'Professional',status:'ativa',contratos:contracts,documentos:contracts,limite_equipamentos:500,limite_usuarios:4,expira_em:null},uso:{equipamentos:rows.length,usuarios:1}}:{erro:status===401?'Token expirado':'Servidor indisponível'}}
+   else if(path==='/api/saas/assinatura'){status=state.subscriptionStatus;body=status===200?{ativa:state.active,assinatura:{codigo:state.plan,nome:state.plan==='enterprise'?'Enterprise':'Professional',status:'ativa',contratos:contracts,documentos:contracts,limite_equipamentos:state.plan==='enterprise'?3000:500,limite_usuarios:state.plan==='enterprise'?15:4,expira_em:state.planExpiry},uso:{equipamentos:rows.length,usuarios:1}}:{erro:status===401?'Token expirado':'Servidor indisponível'}}
    else if(path==='/api/saas/planos')body=[{codigo:'professional',nome:'Professional',preco_centavos:7990,limite_equipamentos:500,limite_usuarios:4,contratos:true,documentos:true,equipe:true},{codigo:'enterprise',nome:'Enterprise',preco_centavos:19990,limite_equipamentos:3000,limite_usuarios:15,contratos:true,documentos:true,equipe:true}];
    else if(path==='/api/saas/pagamentos')body=[];
    else if(path==='/api/saas/checkout/status')body={ambiente:'sandbox',configurado:state.paymentConfigured,motivo:state.paymentConfigured?null:'credencial_ausente'};
    else if(path==='/api/saas/checkout')body=state.invoice;
-   else if(path==='/api/saas/checkout/confirmar'||path==='/api/saas/checkout/cancelar'){state.invoice=null;body={ativa:false,liberada:true,mensagem:'Você já pode escolher outro plano.'}}
+   else if(path==='/api/saas/checkout/confirmar'||path==='/api/saas/checkout/cancelar'){
+    if(state.paymentOutcome==='confirmed'&&path.endsWith('/confirmar')){state.plan=state.invoice?.plano_codigo||state.plan;state.active=true;state.planExpiry=new Date(Date.now()+30*86400000).toISOString();state.invoice=null;body={ativa:true}}
+    else{state.invoice=null;body={ativa:false,liberada:true,mensagem:'Você já pode escolher outro plano.'}}
+   }
    else if(path==='/api/platform/access')body={allowed:false};
    else if(path==='/api/equipamentos')body=rows;
    else if(path==='/api/equipamentos/importacao'){
@@ -59,6 +62,7 @@ try{
   await page.goto(root);
   await page.getByLabel('E-mail',{exact:true}).fill('ci@example.com');
   await page.locator('input[type=password]').fill('senha12345');
+  if(remember)await page.getByRole('checkbox',{name:/Manter conectado por 7 dias/}).check();
   await page.getByRole('button',{name:'Entrar',exact:true}).click();
   await page.getByRole('heading',{name:'Situação dos ativos'}).waitFor();
   return {page,errors,state};
@@ -69,10 +73,13 @@ try{
  for(const path of ['/api/responsaveis','/api/historico','/api/contratos/documentos/relatorio'])assert.ok(!state.paths.includes(path),`Requisição desnecessária: ${path}`);
  // A new deployment / browser refresh must restore the token without resubmitting credentials.
  assert.equal(await page.evaluate(()=>sessionStorage.getItem('techtag-web-session')),'simulado');
+ const defaultExpiry=await page.evaluate(()=>Number(sessionStorage.getItem('techtag-web-session-expiry')));
+ assert.ok(defaultExpiry-Date.now()>7.9*3600000&&defaultExpiry-Date.now()<=8*3600000);assert.equal(await page.evaluate(()=>localStorage.getItem('techtag-web-remembered-session')),null);
  await page.reload();
  await page.getByRole('heading',{name:'Situação dos ativos'}).waitFor();
  assert.equal(state.logins,1);
  assert.equal(state.checks,1);
+ assert.equal(await page.evaluate(()=>Number(sessionStorage.getItem('techtag-web-session-expiry'))),defaultExpiry);
  assert.equal(await page.getByRole('heading',{name:'Bem-vindo de volta'}).count(),0);
  // A temporary API failure must preserve the token and offer a retry.
  state.authStatus=503;
@@ -193,6 +200,48 @@ try{
  await checkout.page.screenshot({path:'test-output/assinatura-confirmacao.png',fullPage:true});
  assert.deepEqual(checkout.errors,[]);
  await checkout.page.close();
+ // Explicitly remembered login survives tab storage removal, but keeps the original deadline.
+ const remembered=await login('admin',data,true,1440,true);
+ const rememberedExpiry=await remembered.page.evaluate(()=>JSON.parse(localStorage.getItem('techtag-web-remembered-session')).expiresAt);
+ assert.ok(rememberedExpiry-Date.now()>6.99*86400000&&rememberedExpiry-Date.now()<=7*86400000);
+ await remembered.page.evaluate(()=>sessionStorage.clear());await remembered.page.reload();
+ await remembered.page.getByRole('heading',{name:'Situação dos ativos'}).waitFor();
+ assert.equal(remembered.state.logins,1);
+ assert.equal(await remembered.page.evaluate(()=>Number(sessionStorage.getItem('techtag-web-session-expiry'))),rememberedExpiry);
+ await remembered.page.getByRole('button',{name:'Sair',exact:true}).click();
+ await remembered.page.getByRole('dialog',{name:'Confirmar ação'}).getByRole('button',{name:'Confirmar',exact:true}).click();
+ await remembered.page.getByRole('heading',{name:'Bem-vindo de volta'}).waitFor();
+ assert.equal(await remembered.page.evaluate(()=>localStorage.getItem('techtag-web-remembered-session')),null);
+ await remembered.page.close();
+ // Expiring locally does not ask the API for a fresh session or leave protected content visible.
+ const timed=await login('admin',data,true);
+ await timed.page.evaluate(()=>sessionStorage.setItem('techtag-web-session-expiry',String(Date.now()-1000)));
+ await timed.page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+ await timed.page.getByRole('heading',{name:'Bem-vindo de volta'}).waitFor();
+ await timed.page.getByText('Sua sessão expirou pelo tempo de acesso. Entre novamente.').waitFor();
+ assert.equal(await timed.page.evaluate(()=>sessionStorage.getItem('techtag-web-session')),null);
+ await timed.page.close();
+ // Automatic polling reconciles a real pending attempt in the mock without creating or cancelling a charge.
+ const automatic=await login('admin',data,true);
+ automatic.state.invoice={url:'https://sandbox.asaas.com/i/test',plano_codigo:'enterprise'};
+ automatic.state.paymentOutcome='confirmed';
+ await automatic.page.clock.install();
+ await automatic.page.getByRole('button',{name:'Minha assinatura',exact:true}).click();
+ await automatic.page.getByRole('heading',{name:'Contratação pendente — Enterprise'}).waitFor();
+ await automatic.page.clock.fastForward(26000);
+ await automatic.page.locator('.plan-card.current-plan').getByRole('heading',{name:'Enterprise',exact:true}).waitFor();
+ assert.equal(automatic.state.paths.filter(p=>p==='/api/saas/checkout/confirmar').length,1);
+ assert.ok(!automatic.state.paths.includes('/api/saas/checkout/cancelar'));
+ assert.deepEqual(automatic.errors,[]);
+ await automatic.page.close();
+ // Expired plans retain access to billing (not to equipment), including renewing the same plan.
+ const renewal=await login('admin',data,true);
+ renewal.state.active=false;renewal.state.planExpiry='2020-01-01T00:00:00Z';
+ await renewal.page.reload();
+ await renewal.page.getByRole('heading',{name:'Regularize sua assinatura'}).waitFor();
+ await renewal.page.getByRole('button',{name:'Renovar plano',exact:true}).waitFor();
+ assert.ok(await renewal.page.getByRole('button',{name:'Renovar plano',exact:true}).isEnabled());
+ await renewal.page.close();
  // An actually invalid session must be rejected by the API.
  const expired=await login('admin',data,true);
  expired.state.authStatus=401;

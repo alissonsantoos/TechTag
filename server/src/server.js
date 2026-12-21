@@ -142,7 +142,7 @@ const iguais = (a, b) => { const x = Buffer.from(a, 'hex'), y = Buffer.from(b, '
 
 
 const asyncRoute = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
-const tokenFor = user => jwt.sign({ sub: user.id, instituicaoId: user.instituicao_id, papel: user.papel }, process.env.JWT_SECRET, { expiresIn: '7d', issuer: 'techtag-api', audience: 'techtag-app' });
+const tokenFor = (user, sessao) => jwt.sign({ sub: user.id, instituicaoId: user.instituicao_id, papel: user.papel }, process.env.JWT_SECRET, { expiresIn: sessao==='web'?'8h':'7d', issuer: 'techtag-api', audience: 'techtag-app' });
 const auth = asyncRoute(async (req, res, next) => {
   const raw = req.headers.authorization || '';
   if (!raw.startsWith('Bearer ')) return res.status(401).json({ erro: 'Autenticação necessária.' });
@@ -171,7 +171,7 @@ const admin = (req, res, next) => req.user?.papel === 'admin' ? next() : res.sta
 /** Membros podem criar e editar apenas equipamentos. */
 const permissaoEscrita = resource => (req, res, next) => resource !== 'equipamentos' && req.user?.papel !== 'admin'
   ? res.status(403).json({ erro: 'Apenas o administrador pode alterar este recurso.' }) : next();
-const registerSchema = z.object({ nome: z.string().trim().min(2).max(120), email: z.string().trim().email().max(254), senha: senhaNova, tipo: z.enum(['individual', 'profissional']).default('individual'), nomeInstituicao: z.string().trim().max(160).optional(), codigoConvite: z.string().trim().max(32).optional() });
+const registerSchema = z.object({ nome: z.string().trim().min(2).max(120), email: z.string().trim().email().max(254), senha: senhaNova, tipo: z.enum(['individual', 'profissional']).default('individual'), nomeInstituicao: z.string().trim().max(160).optional(), codigoConvite: z.string().trim().max(32).optional(), sessao: z.enum(['web','web_persistente']).optional() });
 app.post('/api/auth/register', asyncRoute(async (req, res) => {
   const input = registerSchema.parse(req.body); const email = input.email.toLowerCase();
   const client = await pool.connect();
@@ -200,18 +200,18 @@ app.post('/api/auth/register', asyncRoute(async (req, res) => {
     await client.query('INSERT INTO usuarios(id,instituicao_id,nome,email,papel,senha_hash) VALUES($1,$2,$3,$4,$5,$6)', [userId, instId, input.nome, email, role, await bcrypt.hash(input.senha, 12)]);
     await client.query('COMMIT');
     const user = { id: userId, instituicao_id: instId, nome: input.nome, email, papel: role, instituicao_nome: instName, instituicao_tipo: instType, limite_usuarios: limit, codigo_convite: invite };
-    res.status(201).json({ token: tokenFor(user), usuario: { id: userId, nome: input.nome, email, papel: role }, instituicao: { id: instId, nome: instName, tipo: instType, limite_usuarios: limit, codigo_convite: invite } });
+    res.status(201).json({ token: tokenFor(user,input.sessao), usuario: { id: userId, nome: input.nome, email, papel: role }, instituicao: { id: instId, nome: instName, tipo: instType, limite_usuarios: limit, codigo_convite: invite } });
   } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
 }));
 app.post('/api/auth/login', asyncRoute(async (req, res) => {
-  const input = z.object({ email: z.string().email(), senha: z.string().min(1) }).parse(req.body);
+  const input = z.object({ email: z.string().email(), senha: z.string().min(1), sessao: z.enum(['web','web_persistente']).optional() }).parse(req.body);
   const chaveLogin = `login:${req.ip}:${input.email.trim().toLowerCase()}`;
   const espera = limitar(chaveLogin, 10, 15 * 60_000);
   if (espera) return bloquear(res, espera, 'Muitas tentativas de login. Aguarde alguns minutos e tente novamente.');
   const q = await pool.query('SELECT u.id,u.nome,u.email,u.papel,u.instituicao_id,u.ativo,u.senha_hash,i.nome AS instituicao_nome,i.tipo AS instituicao_tipo,i.limite_usuarios,i.codigo_convite FROM usuarios u JOIN instituicoes i ON i.id=u.instituicao_id WHERE u.email=$1', [input.email.trim().toLowerCase()]);
   const user = q.rows[0]; if (!user || !user.ativo || !(await bcrypt.compare(input.senha, user.senha_hash))) return res.status(401).json({ erro: 'E-mail ou senha inválidos.' });
   janelas.delete(chaveLogin);
-  const { senha_hash, ...publicUser } = user; res.json({ token: tokenFor(user), usuario: { id: user.id, nome: user.nome, email: user.email, papel: user.papel }, instituicao: { id: user.instituicao_id, nome: user.instituicao_nome, tipo: user.instituicao_tipo, limite_usuarios: user.limite_usuarios, codigo_convite: user.codigo_convite } });
+  const { senha_hash, ...publicUser } = user; res.json({ token: tokenFor(user,input.sessao), usuario: { id: user.id, nome: user.nome, email: user.email, papel: user.papel }, instituicao: { id: user.instituicao_id, nome: user.instituicao_nome, tipo: user.instituicao_tipo, limite_usuarios: user.limite_usuarios, codigo_convite: user.codigo_convite } });
 }));
 app.get('/api/auth/me', auth, (req, res) => { const u = req.user; res.json({ usuario: { id: u.id, nome: u.nome, email: u.email, papel: u.papel }, instituicao: { id: u.instituicao_id, nome: u.instituicao_nome, tipo: u.instituicao_tipo, limite_usuarios: u.limite_usuarios, codigo_convite: u.codigo_convite } }); });
 app.patch('/api/auth/me', auth, asyncRoute(async (req, res) => { const input = z.object({ nome: z.string().trim().min(2).max(120), email: z.string().trim().email().max(254) }).parse(req.body); const q = await pool.query('UPDATE usuarios SET nome=$1,email=$2 WHERE id=$3 RETURNING id,nome,email,papel', [input.nome, input.email.toLowerCase(), req.user.id]); res.json({ usuario: q.rows[0] }); }));
@@ -567,6 +567,8 @@ app.use((err, req, res, _next) => { if (err instanceof z.ZodError) { const sen =
 let reconciliando=false;
 async function reconciliar(){if(reconciliando||process.env.ASAAS_SANDBOX_ENABLED!=='true'||!process.env.ASAAS_API_KEY)return;reconciliando=true;try{const {rows}=await pool.query('SELECT instituicao_id FROM saas_checkout WHERE pagamento_id IS NOT NULL OR criado_em <= now() - interval \'5 minutes\' ORDER BY criado_em LIMIT 100');for(const r of rows){try{await confirm(pool,r.instituicao_id);}catch(e){console.warn('Falha na reconciliacao de pagamento',r.instituicao_id);}}}catch(e){console.warn('Falha na consulta de cobrancas pendentes');}finally{reconciliando=false;}}
 setInterval(()=>void reconciliar(),60000).unref();
+// Check pending attempts when the API wakes up, without delaying readiness.
+setTimeout(()=>void reconciliar(),5000).unref();
 ready=true;
 clearTimeout(bootTimer);
 console.info('[startup] TechTag API pronta; migrations concluídas e banco conectado.');
