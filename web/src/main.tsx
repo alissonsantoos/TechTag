@@ -6,9 +6,9 @@ import {Checkout} from './Checkout';
 import {Commercial,Platform} from './Commercial';
 import {confirmar} from './Confirm';
 import {ContractDocument} from './ContractDocument';
-import React,{useState,useEffect} from 'react';
+import React,{useState,useEffect,useCallback,useRef} from 'react';
 import {createRoot} from 'react-dom/client';
-import {api,type Sessao,type Registro} from './api';
+import {api,ApiError,type Sessao,type Registro} from './api';
 import './style.css';
 import './operations.css';
 import {Icone} from './Icone';
@@ -26,13 +26,28 @@ import {Editor} from './Editor';
 import {Labels} from './Labels';
 import {EquipmentDetail} from './EquipmentDetail';
 import {Reports,Notifications,useReportData} from './Reports';
-function App(){const [importOpen,setImportOpen]=useState(false);const [labelRows,setLabelRows]=useState<Registro[]|null>(null);const [detail,setDetail]=useState<Registro|null>(null),[occurrence,setOccurrence]=useState<Registro|null>(null);const [session,setSession]=useState<Sessao|null>(null),[email,setEmail]=useState(''),[senha,setSenha]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[page,setPage]=useState('dashboard'),[rows,setRows]=useState<Registro[]>([]),[query,setQuery]=useState(''),[refresh,setRefresh]=useState(0),[editor,setEditor]=useState<Registro|null>(null),[notice,setNotice]=useState(''),[visible,setVisible]=useState(false),[dark,setDark]=useState(()=>localStorage.getItem('techtag-theme')==='dark');
+// Persist only the bearer token for the lifetime of this browser tab.
+const SESSION_KEY='techtag-web-session';
+function readSessionToken():string|null {try{return sessionStorage.getItem(SESSION_KEY)||null}catch{return null}}
+function persistSessionToken(token:string|null){try{if(token)sessionStorage.setItem(SESSION_KEY,token);else sessionStorage.removeItem(SESSION_KEY)}catch{/* Authentication still works in memory if storage is unavailable. */}}
+function invalidSession(error:unknown){return error instanceof ApiError&&error.status===401}
+function App(){const [importOpen,setImportOpen]=useState(false);const [labelRows,setLabelRows]=useState<Registro[]|null>(null);const [detail,setDetail]=useState<Registro|null>(null),[occurrence,setOccurrence]=useState<Registro|null>(null);const [session,setSessionState]=useState<Sessao|null>(null),[email,setEmail]=useState(''),[senha,setSenha]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[page,setPage]=useState('dashboard'),[rows,setRows]=useState<Registro[]>([]),[query,setQuery]=useState(''),[refresh,setRefresh]=useState(0),[editor,setEditor]=useState<Registro|null>(null),[notice,setNotice]=useState(''),[visible,setVisible]=useState(false),[dark,setDark]=useState(()=>localStorage.getItem('techtag-theme')==='dark');
+const [savedToken,setSavedToken]=useState(readSessionToken);
+const currentToken=useRef(savedToken);
+const [restoreError,setRestoreError]=useState('');
+const [restoreAttempt,setRestoreAttempt]=useState(0);
+const setSession=useCallback((value:Sessao|null)=>{
+ currentToken.current=value?.token??null;
+ persistSessionToken(currentToken.current);
+ setSessionState(value);setSavedToken(currentToken.current);setRestoreError('');
+ if(!value){setGate(null);setPlatform(false);setPage('dashboard');setRows([]);setQuery('');setFilters({});setHistoryId('');setHistoryName('');setEditor(null);setDetail(null);setOccurrence(null);setImportOpen(false);setLabelRows(null);setMenuOpen(false);setError('');setBusy(false);setNotice('');setSenha('');setVisible(false);setAuthNotice('')}
+},[]);
 const [menuOpen,setMenuOpen]=useState(false);
 const [collapsed,setCollapsed]=useState(()=>{try{return localStorage.getItem('techtag-nav-collapsed')==='true'}catch{return false}});
 useEffect(()=>{try{localStorage.setItem('techtag-nav-collapsed',String(collapsed))}catch{/* Navigation remains usable without storage. */}},[collapsed]);
 const [platform,setPlatform]=useState(false);
 const [gate,setGate]=useState<{token:string;active:boolean;pending:boolean;contracts?:boolean;documents?:boolean;error?:string}|null>(null);
-useEffect(()=>{let live=true;if(session)api<{ativa:boolean;assinatura:{codigo:string;contratos?:boolean;documentos?:boolean}|null}>('/api/saas/assinatura',session.token).then(r=>{if(live)setGate({token:session.token,active:r.ativa,pending:r.assinatura?.codigo==='pendente',contracts:r.assinatura?.contratos,documents:r.assinatura?.documentos})}).catch(e=>{if(live)setGate({token:session.token,active:false,pending:false,error:e.message})});return()=>{live=false}},[session,refresh]);
+useEffect(()=>{let live=true;if(session)api<{ativa:boolean;assinatura:{codigo:string;contratos?:boolean;documentos?:boolean}|null}>('/api/saas/assinatura',session.token).then(r=>{if(live)setGate({token:session.token,active:r.ativa,pending:r.assinatura?.codigo==='pendente',contracts:r.assinatura?.contratos,documents:r.assinatura?.documentos})}).catch(e=>{if(!live)return;if(invalidSession(e)){setSession(null);setAuthNotice('Sua sessão expirou ou foi encerrada. Entre novamente.')}else setGate({token:session.token,active:false,pending:false,error:e instanceof Error?e.message:'Não foi possível consultar a assinatura.'})});return()=>{live=false}},[session,refresh,setSession]);
 useEffect(()=>{let live=true;setPlatform(false);if(session)api<{allowed:boolean}>('/api/platform/access',session.token).then(r=>{if(live)setPlatform(r.allowed)}).catch(()=>{});return()=>{live=false}},[session]);
 const [undoItem,setUndoItem]=useState<{resource:string;id:string;scope:string}|null>(null);
 const [undoBusy,setUndoBusy]=useState(false);
@@ -46,6 +61,21 @@ useEffect(()=>setFilters({}),[page,session?.instituicao.id]);
 const report=useReportData(session,refresh);
 useEffect(()=>{if(!menuOpen)return;const close=(e:KeyboardEvent)=>{if(e.key==='Escape')setMenuOpen(false)};const mq=window.matchMedia('(min-width: 1101px)');const resize=()=>{if(mq.matches)setMenuOpen(false)};window.addEventListener('keydown',close);mq.addEventListener('change',resize);return()=>{window.removeEventListener('keydown',close);mq.removeEventListener('change',resize)}},[menuOpen]);
 const [mode,setMode]=useState<'login'|'register'|'recover'>('login'),[photo,setPhotoState]=useState(''),[authNotice,setAuthNotice]=useState('');
+useEffect(()=>{
+ if(!savedToken||session)return;
+ let live=true;
+ setRestoreError('');
+ api<Omit<Sessao,'token'>>('/api/auth/me',savedToken).then(profile=>{
+  if(!live)return;
+  if(!profile?.usuario?.id||!profile?.instituicao?.id)throw new Error('Resposta inválida da API.');
+  setSession({...profile,token:savedToken});
+ }).catch(e=>{
+  if(!live)return;
+  if(invalidSession(e)){setSession(null);setAuthNotice('Sua sessão expirou ou foi encerrada. Entre novamente.')}
+  else setRestoreError('Não foi possível verificar sua sessão agora. Tente novamente. Seu acesso foi preservado nesta aba.');
+ });
+ return()=>{live=false};
+},[savedToken,session,restoreAttempt,setSession]);
 useEffect(()=>{setPhotoState(session?localStorage.getItem('techtag-photo:'+session.usuario.id)||'':'')},[session?.usuario.id]);
 function setPhoto(v:string){if(!session)return;const k='techtag-photo:'+session.usuario.id;if(v)localStorage.setItem(k,v);else localStorage.removeItem(k);setPhotoState(v)}
 useEffect(()=>{document.documentElement.dataset.theme=dark?'dark':'light';localStorage.setItem('techtag-theme',dark?'dark':'light')},[dark]);
@@ -54,9 +84,10 @@ useEffect(()=>{if(!session)return;const update=()=>{if(!document.hidden&&!editor
 function navigate(next:string){setMenuOpen(false);if(page===next)return;if(document.querySelector('form.ops-form')&&!window.confirm('Descartar as alterações não salvas?'))return;setHistoryId('');setPage(next);setRows([]);setQuery('');setFilters({});setBusy(false);setNotice('');setError('');window.scrollTo(0,0)}
 useEffect(()=>{if(!session)return;const key=(e:KeyboardEvent)=>{if(!e.shiftKey||e.ctrlKey||e.altKey||e.metaKey||e.repeat||e.isComposing||e.defaultPrevented)return;const target=e.target;if(target instanceof Element&&target.closest('input,textarea,select,[contenteditable], [role="textbox"]'))return;if(editor||occurrence||detail||importOpen||labelRows||document.querySelector('dialog[open],[role="dialog"]'))return;const match=/^Digit([1-9])$/.exec(e.code);if(!match)return;const next=pages[Number(match[1])-1];if(!next||(next[0]==='lixeira'&&session.usuario.papel!=='admin'))return;e.preventDefault();navigate(next[0])};window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key)},[session,page,editor,occurrence,detail,importOpen,labelRows]);
 async function login(e:React.FormEvent){e.preventDefault();setBusy(true);setError('');setAuthNotice('');try{if(senha.length<8||senha.length>20)throw Error('Informe uma senha de 8 a 20 caracteres.');const s=await api<Sessao>('/api/auth/login',undefined,{email:email.trim(),senha});if(!s.token||!s.usuario||!s.instituicao)throw new Error('Resposta de login inválida.');setSession(s);setSenha('');setPage('dashboard')}catch(e){setError(e instanceof Error?e.message:'Falha no login')}finally{setBusy(false)}}
+if(!session&&savedToken)return <main className="checkout-page"><h1>{restoreError?'Não foi possível conectar':'Restaurando sua sessão…'}</h1>{restoreError?<><p role="alert">{restoreError}</p><button onClick={()=>setRestoreAttempt(v=>v+1)}>Tentar novamente</button></>:<p role="status">Verificando seu acesso à plataforma.</p>}<button onClick={()=>setSession(null)}>Sair</button></main>;
 if(!session)return <main className="login"><section className="hero"><Brand/><div><h1>Gestão de ativos de TI, simplificada.</h1><p>Organize equipamentos, acompanhe contratos e gerencie sua equipe em um só lugar, com acesso integrado ao aplicativo.</p></div><footer>TechTag Web</footer></section><section className="loginpanel"><button className="theme-toggle" type="button" onClick={()=>setDark(v=>!v)} aria-label="Alternar tema"><Icone nome="lua"/></button>{mode!=='login'?<Account key={mode} mode={mode} email={email} back={()=>{setMode('login');setError('')}} success={s=>{setMode('login');setError('');if(s){setSession(s);setPage('dashboard')}else setAuthNotice('Senha redefinida. Entre com sua nova senha.')}}/>:<form onSubmit={login}><small>ACESSO À PLATAFORMA</small><h2>Bem-vindo de volta</h2><p>Entre com a mesma conta do aplicativo.</p><label>E-mail<input type="email" autoComplete="username" required value={email} onChange={e=>setEmail(e.target.value)}/></label><label>Senha<div className="password"><input type={visible?'text':'password'} autoComplete="current-password" minLength={8} maxLength={20} required value={senha} aria-describedby="login-password-limit" onChange={e=>setSenha(e.target.value.slice(0,20))}/><button type="button" aria-label={visible?'Ocultar senha':'Mostrar senha'} onClick={()=>setVisible(!visible)}><Icone nome={visible?'olhoFechado':'olho'}/></button></div><small id="login-password-limit" className="login-password-limit">{senha.length}/20 caracteres · mínimo 8</small></label>{error&&<div role="alert" className="error">{error}</div>}<button className="primary" disabled={busy}>{busy?'Conectando ao servidor…':'Entrar'}</button>{authNotice&&<div className="success" role="status">{authNotice}</div>}<div className="auth-links"><button type="button" className="linkbutton" onClick={()=>{setMode('recover');setError('')}}>Esqueci minha senha</button><span>Não tem conta? <button type="button" className="linkbutton" onClick={()=>{setMode('register');setError('')}}>Criar conta</button></span></div><p className="hint">A primeira conexão pode demorar.</p></form>}</section></main>;
 if(gate?.token!==session.token)return <main className="checkout-page">Consultando assinatura… <button onClick={()=>setSession(null)}>Sair</button></main>;
-if(gate.pending)return <Checkout session={session} logout={()=>setSession(null)} done={()=>{api<Omit<Sessao,'token'>>('/api/auth/me',session.token).then(r=>{setSession({...r,token:session.token});setPage('dashboard');setRefresh(v=>v+1)}).catch(()=>setSession(null))}}/>;
+if(gate.pending)return <Checkout session={session} logout={()=>setSession(null)} done={()=>{api<Omit<Sessao,'token'>>('/api/auth/me',session.token).then(r=>{if(currentToken.current!==session.token)return;setSession({...r,token:session.token});setPage('dashboard');setRefresh(v=>v+1)}).catch(e=>{if(currentToken.current!==session.token)return;if(invalidSession(e)){setSession(null);setAuthNotice('Sua sessão expirou ou foi encerrada. Entre novamente.')}else setRefresh(v=>v+1)})}}/>;
 if(!gate.active&&!platform)return <main className="checkout-page"><h1>Acesso restrito</h1><p>{gate.error||'Assinatura inativa. Contate a administração.'}</p><button onClick={()=>setRefresh(v=>v+1)}>Consultar novamente</button><button onClick={()=>setSession(null)}>Sair</button></main>;
 const cols=columns[page]||columns.equipamentos;const filtered=rows.filter(r=>(page!=='historico'||!historyId||r.equipamento_id===historyId)&&(!['equipamentos','contratos','historico'].includes(page)||matches(r,filters,page))&&Object.entries(r).filter(([k])=>(cols.includes(k)||['marca','modelo','serie','numero_serie_desktop'].includes(k))).some(([k,v])=>show(v,k).toLowerCase().includes(query.toLowerCase())));if(page==='historico')filtered.sort((a,b)=>{const x=Date.parse(String(a.criado_em||'')),y=Date.parse(String(b.criado_em||''));if(!Number.isFinite(x))return Number.isFinite(y)?1:0;if(!Number.isFinite(y))return -1;return filters.order==='old'?x-y:y-x});const resource=page==='dashboard'?'equipamentos':page;const admin=session.usuario.papel==='admin';const canEdit=!(page==='contratos'&&gate.contracts===false)&&!page.startsWith('op_')&&!['assinatura','platform','operacoes'].includes(page)&&page!=='dashboard'&&resource!=='equipe'&&resource!=='perfil'&&resource!=='relatorios'&&resource!=='lixeira'&& (resource==='equipamentos'||admin);const createLabel=({equipamentos:'Cadastrar equipamento',responsaveis:'Cadastrar responsável',contratos:'Cadastrar contrato',historico:'Registrar ocorrência'} as Record<string,string>)[resource];
 return <div className={"shell"+(menuOpen?" menu-open":"")+(collapsed?" nav-collapsed":"")}>{menuOpen&&<button className="menu-backdrop" aria-label="Fechar menu" onClick={()=>setMenuOpen(false)}/>}<aside id="sidebar"><Brand/><nav className="nav-modules" aria-label="Módulos">{[
