@@ -22,12 +22,15 @@ try{
  async function login(role,rows,contracts,width=1440){
   const page=await browser.newPage({viewport:{width,height:1000}});
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  const state={logins:0,checks:0,authStatus:200,subscriptionStatus:200};
+  const profile={usuario:{id:role,nome:'Usuário de teste',email:'ci@example.com',papel:role},instituicao:{id:'demo',nome:'Instituição de teste',tipo:'profissional'}};
   const inventory=rows.map(r=>({...r,resultado:null,conferido_em:null,observacoes:null}));
   await page.route('**/api/**',async route=>{
    const path=new URL(route.request().url()).pathname;
-   let body=[];
-   if(path==='/api/auth/login')body={token:'simulado',usuario:{id:role,nome:'Usuário de teste',email:'ci@example.com',papel:role},instituicao:{id:'demo',nome:'Instituição de teste',tipo:'profissional'}};
-   else if(path==='/api/saas/assinatura')body={ativa:true,assinatura:{codigo:'professional',contratos:contracts,documentos:contracts}};
+   let body=[],status=200;
+   if(path==='/api/auth/login'){state.logins++;body={token:'simulado',...profile}}
+   else if(path==='/api/auth/me'){state.checks++;assert.equal(route.request().headers().authorization,'Bearer simulado');status=state.authStatus;body=status===200?profile:{erro:status===401?'Sessão inválida':'Servidor indisponível'}}
+   else if(path==='/api/saas/assinatura'){status=state.subscriptionStatus;body=status===200?{ativa:true,assinatura:{codigo:'professional',contratos:contracts,documentos:contracts}}:{erro:status===401?'Token expirado':'Servidor indisponível'}}
    else if(path==='/api/platform/access')body={allowed:false};
    else if(path==='/api/equipamentos')body=rows;
    else if(path==='/api/equipamentos/importacao'){
@@ -44,16 +47,32 @@ try{
    else if(path==='/api/operacoes/resumo')body=summary;
    else if(path==='/api/operacoes/catalogo')body={itens:[],mais:false};
    else if(path==='/api/operacoes')body={itens:[],mais:false};
-   await route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type','Access-Control-Allow-Methods':'GET,POST,PATCH,OPTIONS'},body:JSON.stringify(body)});
+   await route.fulfill({status,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type','Access-Control-Allow-Methods':'GET,POST,PATCH,OPTIONS'},body:JSON.stringify(body)});
   });
   await page.goto(root);
   await page.getByLabel('E-mail',{exact:true}).fill('ci@example.com');
   await page.locator('input[type=password]').fill('senha12345');
   await page.getByRole('button',{name:'Entrar',exact:true}).click();
   await page.getByRole('heading',{name:'Situação dos ativos'}).waitFor();
-  return {page,errors};
+  return {page,errors,state};
  }
- const {page,errors}=await login('admin',data,true);
+ const {page,errors,state}=await login('admin',data,true);
+ // A new deployment / browser refresh must restore the token without resubmitting credentials.
+ assert.equal(await page.evaluate(()=>sessionStorage.getItem('techtag-web-session')),'simulado');
+ await page.reload();
+ await page.getByRole('heading',{name:'Situação dos ativos'}).waitFor();
+ assert.equal(state.logins,1);
+ assert.equal(state.checks,1);
+ assert.equal(await page.getByRole('heading',{name:'Bem-vindo de volta'}).count(),0);
+ // A temporary API failure must preserve the token and offer a retry.
+ state.authStatus=503;
+ await page.reload();
+ await page.getByRole('heading',{name:'Não foi possível conectar'}).waitFor();
+ assert.equal(await page.evaluate(()=>sessionStorage.getItem('techtag-web-session')),'simulado');
+ state.authStatus=200;
+ await page.getByRole('button',{name:'Tentar novamente'}).click();
+ await page.getByRole('heading',{name:'Situação dos ativos'}).waitFor();
+ assert.equal(state.logins,1);
  await page.getByRole('heading',{name:'Ativos por categoria'}).waitFor();
  await page.locator('.chart-category-list').getByText('Notebook',{exact:true}).waitFor();
  assert.match(await page.locator('.chart-donut-center').innerText(),/5/);
@@ -114,8 +133,23 @@ try{
  await page.getByRole('button',{name:'Histórico de conferências'}).click();
  await page.getByRole('heading',{name:'Registros de conferência'}).waitFor();
  assert.equal(await page.getByRole('button',{name:'Novo registro',exact:true}).count(),0);
+ // Logout removes the token, including across refresh.
+ await page.getByRole('button',{name:'Sair',exact:true}).click();
+ await page.getByRole('dialog',{name:'Confirmar ação'}).getByRole('button',{name:'Confirmar',exact:true}).click();
+ await page.getByRole('heading',{name:'Bem-vindo de volta'}).waitFor();
+ assert.equal(await page.evaluate(()=>sessionStorage.getItem('techtag-web-session')),null);
+ await page.reload();
+ await page.getByRole('heading',{name:'Bem-vindo de volta'}).waitFor();
  assert.deepEqual(errors,[]);
  await page.close();
+ // An actually invalid session must be rejected by the API.
+ const expired=await login('admin',data,true);
+ expired.state.authStatus=401;
+ await expired.page.reload();
+ await expired.page.getByRole('heading',{name:'Bem-vindo de volta'}).waitFor();
+ await expired.page.getByText('Sua sessão expirou ou foi encerrada. Entre novamente.').waitFor();
+ assert.equal(await expired.page.evaluate(()=>sessionStorage.getItem('techtag-web-session')),null);
+ await expired.page.close();
  const mobileAdmin=await login('admin',data,false,390);
  await mobileAdmin.page.getByRole('button',{name:'Abrir menu'}).click();
  await mobileAdmin.page.getByRole('button',{name:'Gestão operacional',exact:true}).click();
