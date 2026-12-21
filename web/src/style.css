@@ -94,3 +94,47 @@ aside>.brand{justify-content:center;margin:6px 0 18px;min-height:64px;font-size:
 
 /* A single neutral state for authentication and plan checks. */
 .access-loading{min-height:100svh;display:grid;place-items:center;padding:24px;background:var(--bg)}.access-loading-panel{width:min(420px,100%);display:grid;justify-items:center;text-align:center;gap:14px;padding:32px}.access-loading-panel .brand{color:var(--title);font-size:28px;justify-content:center}.access-loading-panel h1{font-size:22px;color:var(--title);margin:0}.access-loading-panel p{margin:0}.access-loading-panel .brand img{width:44px;height:44px}.access-loading-panel button{width:100%;justify-content:center}.access-spinner{width:28px;height:28px;border:3px solid var(--line);border-top-color:var(--blue);border-radius:50%;animation:access-spin .7s linear infinite}@keyframes access-spin{to{transform:rotate(360deg)}}.refresh-status{font-size:12px;color:var(--muted);margin:0 0 10px}.connection-warning{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:12px;margin-bottom:12px;border:1px solid var(--line);border-radius:10px;color:var(--muted);background:var(--panel)}@media(prefers-reduced-motion:reduce){.access-spinner{animation:none}}
+
+/* Subscription and checkout: concise, responsive billing controls. */
+.billing-page{gap:18px;max-width:1440px;margin:0 auto;min-width:0}
+.billing-page .saas-summary{margin:0;padding:22px 24px}
+.billing-heading h3{font-size:19px;line-height:1.3;margin:0 0 5px}
+.billing-heading p{margin:0;font-size:14px}
+.billing-plans{display:grid;gap:14px;min-width:0}
+.billing-page .plan-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.billing-page .plan-card{padding:18px 16px;gap:10px;grid-template-rows:minmax(30px,auto) auto 1fr auto;box-shadow:none;border-color:var(--line)}
+.billing-page .plan-card.current-plan{border:2px solid var(--blue);padding:17px 15px}
+.billing-page .billing-price{font-size:clamp(1.18rem,1.85vw,1.5rem);font-variant-numeric:tabular-nums}
+.billing-page .plan-features{gap:10px;margin:5px 0 12px}
+.billing-page .plan-features li{font-size:13px}
+.billing-page .plan-card button{font-size:13px;min-height:44px;padding:9px;width:100%;white-space:normal}
+.billing-page .plan-card button:disabled,.checkout-page .checkout-plan:disabled{opacity:1;cursor:not-allowed}
+.billing-page .plan-card button:disabled{background:var(--alt);color:var(--muted);border:1px solid var(--line)}
+.billing-page .plan-card .billing-current{background:var(--blue-bg)!important;color:var(--blue-text)!important;border-color:transparent!important}
+.payment-availability{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;padding:14px 18px;border:1px solid var(--line);border-radius:12px;background:var(--panel);min-width:0}
+.payment-availability>div{flex:1;min-width:min(200px,100%)}
+.payment-availability strong{font-size:14px;line-height:1.4;color:var(--title)}
+.payment-availability p{font-size:13px;margin:4px 0 0 20px;overflow-wrap:anywhere}
+.payment-dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--orange-text);margin-right:10px}
+.payment-configured .payment-dot{background:var(--green-text)}
+.payment-limited{border-left:4px solid var(--orange-text)}
+.payment-configured{border-left:4px solid var(--green-text)}
+.payment-availability button{font-size:13px;min-height:40px;padding:8px 12px}
+.checkout-pending{border:1px solid var(--line);border-radius:14px;background:var(--panel);padding:18px 20px;min-width:0}
+.checkout-pending h3{font-size:18px;margin:6px 0 8px}
+.checkout-pending p{margin:0 0 12px;font-size:14px;line-height:1.5}
+.checkout-state{display:inline-flex;background:var(--orange-bg);color:var(--orange-text);border-radius:6px;font-size:12px;font-weight:700;padding:4px 9px}
+.checkout-invoice-link{display:inline-block;color:var(--blue);font-weight:700;margin:0 0 12px;overflow-wrap:anywhere}
+.checkout-actions{display:flex;gap:10px;align-items:stretch;flex-wrap:wrap;margin:0 0 10px}
+.billing-page .checkout-actions button,.checkout-page .checkout-actions button{width:auto;min-height:44px;max-width:100%;margin:0;font-size:14px;white-space:normal;padding:10px 16px}
+.checkout-actions button:disabled{cursor:not-allowed;opacity:.65}
+.checkout-pending small{display:block;line-height:1.5;font-weight:400;letter-spacing:0}
+.billing-page .billing-confirm{scroll-margin-top:90px}
+.billing-total{display:flex;justify-content:space-between;align-items:center;gap:12px;background:var(--alt);border-radius:10px;padding:14px;margin:14px 0}
+.billing-total strong{color:var(--title);font-size:22px}
+.billing-confirm label{max-width:380px;margin:12px 0}
+.billing-history p,.billing-footer,.billing-message{margin:0}
+.billing-footer{font-size:12px}
+.checkout-page .checkout-pending,.checkout-page .payment-availability{margin:18px 0}
+@media(max-width:1300px){.billing-page .plan-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.billing-page{gap:14px}.billing-page .saas-summary{padding:16px}.billing-page .plan-grid{grid-template-columns:minmax(0,1fr)}.checkout-pending,.payment-availability{padding:14px}.payment-availability button,.billing-page .checkout-actions button,.checkout-page .checkout-actions button{width:100%}.billing-total{flex-wrap:wrap}.billing-page .billing-price{font-size:1.45rem}}

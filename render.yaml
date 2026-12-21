@@ -43,8 +43,9 @@ services:
         value: contratos
       - key: SUPER_ADMIN_USER_ID
         sync: false
+      # Controlled in the Render dashboard; missing/false remains disabled in application code.
       - key: ASAAS_SANDBOX_ENABLED
-        value: "false"
+        sync: false
       - key: ASAAS_API_KEY
         sync: false
       - key: ASAAS_WEBHOOK_TOKEN

@@ -7,10 +7,16 @@ const endpoint='https://api-sandbox.asaas.com/v3';
 const RECONCILE_GRACE_MS=5*60_000;
 const unpaid=new Set(['PENDING','OVERDUE']);
 class GatewayError extends Error {}
+export function sandboxStatus(env=process.env){
+ const enabled=env.ASAAS_SANDBOX_ENABLED==='true';
+ const hasKey=typeof env.ASAAS_API_KEY==='string'&&env.ASAAS_API_KEY.trim().length>0;
+ return {ambiente:'sandbox',configurado:enabled&&hasKey,motivo:!hasKey?'credencial_ausente':!enabled?'desativado':null};
+}
 async function asaas(path,body,method=body?'POST':'GET'){
- if(process.env.ASAAS_SANDBOX_ENABLED!=='true'||!process.env.ASAAS_API_KEY)throw new GatewayError('Pagamento Sandbox indisponível. Confira a configuração do Asaas.');
+ if(!sandboxStatus().configurado)throw new GatewayError('Pagamentos de teste indisponíveis. A administração do TechTag precisa configurar a integração.');
  try{
-  const r=await fetch(endpoint+path,{method,headers:{access_token:process.env.ASAAS_API_KEY,'Content-Type':'application/json','User-Agent':'TechTag/0.12.0'},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(20000)});
+  const r=await fetch(endpoint+path,{method,headers:{access_token:process.env.ASAAS_API_KEY.trim(),'Content-Type':'application/json','User-Agent':'TechTag/0.12.0'},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(20000)});
+  if(r.status===401||r.status===403)throw new GatewayError('O Asaas recusou a autenticação. A administração do TechTag precisa revisar a chave Sandbox.');
   if(!r.ok)throw new GatewayError('O Asaas Sandbox recusou a operação (HTTP '+r.status+'). Confira os dados ou tente novamente.');
   return await r.json();
  }catch(e){if(e instanceof GatewayError)throw e;throw new GatewayError('Não foi possível consultar o Asaas Sandbox. Tente novamente; nenhuma nova cobrança será criada nesta verificação.')}
@@ -98,7 +104,8 @@ export function installCheckout(app,pool,auth,wrap,gateway=asaas){
    const old=(await c.query('SELECT * FROM saas_checkout WHERE instituicao_id=$1',[id])).rows[0];
    if(old)return {status:409,erro:'Já existe uma cobrança. Verifique ou cancele a contratação pendente antes de escolher outro plano.'};
    if(p.codigo==='free'){await activate(c,id,p,null);return {ativa:true}}
-   if(!input.cpfCnpj||process.env.ASAAS_SANDBOX_ENABLED!=='true'||!process.env.ASAAS_API_KEY)return {status:400,erro:'Informe CPF/CNPJ de teste e configure o Asaas Sandbox.'};
+   if(!sandboxStatus().configurado)return {status:503,erro:'Pagamentos de teste indisponíveis. A administração do TechTag precisa configurar a integração.'};
+   if(!input.cpfCnpj)return {status:400,erro:'Informe um CPF/CNPJ de teste.'};
    const ref=randomUUID();
    await c.query('INSERT INTO saas_checkout(instituicao_id,plano_codigo,referencia,valor_centavos,plano_anterior) VALUES($1,$2,$3,$4,$5)',[id,p.codigo,ref,p.preco_centavos,a.plano_codigo]);
    return {ref,p,a};
@@ -128,6 +135,7 @@ export function installCheckout(app,pool,auth,wrap,gateway=asaas){
    return res.json(result);
   }catch(e){return providerError(e,res)}
  }));
+ app.get('/api/saas/checkout/status',auth,admin,(req,res)=>{res.set('Cache-Control','no-store');res.json(sandboxStatus())});
  app.get('/api/saas/pagamentos',auth,admin,wrap(async(req,res)=>{res.json((await pool.query('SELECT pagamento_id,plano_codigo,valor_centavos,confirmado_em FROM saas_pagamentos WHERE instituicao_id=$1 ORDER BY confirmado_em DESC LIMIT 100',[req.user.instituicao_id])).rows)}));
  app.get('/api/saas/checkout',auth,admin,wrap(async(req,res)=>{res.json((await pool.query('SELECT url,plano_codigo FROM saas_checkout WHERE instituicao_id=$1',[req.user.instituicao_id])).rows[0]||null)}));
  const reconcile=cancel=>wrap(async(req,res)=>{try{const r=await confirm(pool,req.user.instituicao_id,gateway,cancel);return res.status(r.erro?409:200).json(r)}catch(e){return providerError(e,res)}});

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import pg from 'pg';
 import express from 'express';
-import {confirm,installCheckout} from '../src/checkout.js';
+import {confirm,installCheckout,sandboxStatus} from '../src/checkout.js';
 const url=process.env.TEST_OPERATIONS_DATABASE_URL;
 const plan='professional';
 const invoiceUrl='https://sandbox.asaas.com/i/cobranca-teste';
@@ -102,4 +102,11 @@ test('Checkout recovery: orphan, payment recovery, cancellation and concurrency 
   if(env.enabled===undefined)delete process.env.ASAAS_SANDBOX_ENABLED;else process.env.ASAAS_SANDBOX_ENABLED=env.enabled;
   if(env.key===undefined)delete process.env.ASAAS_API_KEY;else process.env.ASAAS_API_KEY=env.key;
  }
+});
+
+test('payment availability never exposes credentials and stays disabled without a Sandbox key',()=>{
+ assert.deepEqual(sandboxStatus({}),{ambiente:'sandbox',configurado:false,motivo:'credencial_ausente'});
+ assert.deepEqual(sandboxStatus({ASAAS_SANDBOX_ENABLED:'true',ASAAS_API_KEY:'   '}),{ambiente:'sandbox',configurado:false,motivo:'credencial_ausente'});
+ assert.deepEqual(sandboxStatus({ASAAS_SANDBOX_ENABLED:'false',ASAAS_API_KEY:'mock'}),{ambiente:'sandbox',configurado:false,motivo:'desativado'});
+ assert.deepEqual(sandboxStatus({ASAAS_SANDBOX_ENABLED:'true',ASAAS_API_KEY:'mock-only'}),{ambiente:'sandbox',configurado:true,motivo:null});
 });
