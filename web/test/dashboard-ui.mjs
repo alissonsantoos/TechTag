@@ -22,7 +22,7 @@ try{
  async function login(role,rows,contracts,width=1440){
   const page=await browser.newPage({viewport:{width,height:1000}});
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
-  const state={logins:0,checks:0,authStatus:200,subscriptionStatus:200,paths:[],delayEquipment:0};
+  const state={logins:0,checks:0,authStatus:200,subscriptionStatus:200,paths:[],delayEquipment:0,invoice:null};
   const profile={usuario:{id:role,nome:'Usuário de teste',email:'ci@example.com',papel:role},instituicao:{id:'demo',nome:'Instituição de teste',tipo:'profissional'}};
   const inventory=rows.map(r=>({...r,resultado:null,conferido_em:null,observacoes:null}));
   await page.route('**/api/**',async route=>{
@@ -32,7 +32,11 @@ try{
    let body=[],status=200;
    if(path==='/api/auth/login'){state.logins++;body={token:'simulado',...profile}}
    else if(path==='/api/auth/me'){state.checks++;assert.equal(route.request().headers().authorization,'Bearer simulado');status=state.authStatus;body=status===200?profile:{erro:status===401?'Sessão inválida':'Servidor indisponível'}}
-   else if(path==='/api/saas/assinatura'){status=state.subscriptionStatus;body=status===200?{ativa:true,assinatura:{codigo:'professional',contratos:contracts,documentos:contracts}}:{erro:status===401?'Token expirado':'Servidor indisponível'}}
+   else if(path==='/api/saas/assinatura'){status=state.subscriptionStatus;body=status===200?{ativa:true,assinatura:{codigo:'professional',nome:'Professional',status:'ativa',contratos:contracts,documentos:contracts,limite_equipamentos:500,limite_usuarios:4,expira_em:null},uso:{equipamentos:rows.length,usuarios:1}}:{erro:status===401?'Token expirado':'Servidor indisponível'}}
+   else if(path==='/api/saas/planos')body=[{codigo:'professional',nome:'Professional',preco_centavos:7990,limite_equipamentos:500,limite_usuarios:4,contratos:true,documentos:true,equipe:true},{codigo:'enterprise',nome:'Enterprise',preco_centavos:19990,limite_equipamentos:3000,limite_usuarios:15,contratos:true,documentos:true,equipe:true}];
+   else if(path==='/api/saas/pagamentos')body=[];
+   else if(path==='/api/saas/checkout')body=state.invoice;
+   else if(path==='/api/saas/checkout/confirmar'||path==='/api/saas/checkout/cancelar'){state.invoice=null;body={ativa:false,liberada:true,mensagem:'Você já pode escolher outro plano.'}}
    else if(path==='/api/platform/access')body={allowed:false};
    else if(path==='/api/equipamentos')body=rows;
    else if(path==='/api/equipamentos/importacao'){
@@ -161,6 +165,20 @@ try{
  await page.getByRole('heading',{name:'Bem-vindo de volta'}).waitFor();
  assert.deepEqual(errors,[]);
  await page.close();
+ // An orphan without an invoice URL can be reconciled and no longer blocks plan selection.
+ const checkout=await login('admin',data,true);
+ checkout.state.invoice={url:null,plano_codigo:'enterprise'};
+ await checkout.page.getByRole('button',{name:'Minha assinatura',exact:true}).click();
+ await checkout.page.getByRole('heading',{name:'Contratação pendente — enterprise'}).waitFor();
+ const enterprise=checkout.page.locator('.plan-card').filter({has:checkout.page.getByRole('heading',{name:'Enterprise',exact:true})}).getByRole('button',{name:'Contratar plano'});
+ assert.ok(await enterprise.isDisabled());
+ assert.ok(await checkout.page.getByRole('button',{name:'Verificar pagamento'}).isEnabled());
+ await checkout.page.getByRole('button',{name:'Verificar pagamento'}).click();
+ await checkout.page.getByText('Você já pode escolher outro plano.',{exact:true}).waitFor();
+ await enterprise.click();
+ await checkout.page.getByRole('heading',{name:'Confirmar Enterprise'}).waitFor();
+ assert.deepEqual(checkout.errors,[]);
+ await checkout.page.close();
  // An actually invalid session must be rejected by the API.
  const expired=await login('admin',data,true);
  expired.state.authStatus=401;
