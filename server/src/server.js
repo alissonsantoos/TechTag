@@ -146,24 +146,26 @@ const tokenFor = user => jwt.sign({ sub: user.id, instituicaoId: user.instituica
 const auth = asyncRoute(async (req, res, next) => {
   const raw = req.headers.authorization || '';
   if (!raw.startsWith('Bearer ')) return res.status(401).json({ erro: 'Autenticação necessária.' });
+  let payload;
   try {
-    const payload = jwt.verify(raw.slice(7), process.env.JWT_SECRET, { issuer: 'techtag-api', audience: 'techtag-app' });
-    const q = await pool.query('SELECT u.id,u.nome,u.email,u.papel,u.instituicao_id,u.ativo,(to_jsonb(u)->>\'senha_alterada_em\')::timestamptz AS senha_alterada_em,i.nome AS instituicao_nome,i.tipo AS instituicao_tipo,i.limite_usuarios,i.codigo_convite FROM usuarios u JOIN instituicoes i ON i.id=u.instituicao_id WHERE u.id=$1', [payload.sub]);
-    if (!q.rowCount || !q.rows[0].ativo) return res.status(401).json({ erro: 'Sessão inválida ou usuário inativo.' });
-    const alterada = q.rows[0].senha_alterada_em;
-    if (alterada && payload.iat < Math.floor(new Date(alterada).getTime() / 1000)) return res.status(401).json({ erro: 'Sua senha foi alterada. Entre novamente.' });
-    req.user = q.rows[0];
-    const path=req.path;
-    if (/^\/api\/(equipamentos|contratos|responsaveis|historico|lixeira|equipe|operacoes)(\/|$)/.test(path)) {
-      const a=await assinatura(pool,req.user.instituicao_id);
-      req.plano=a;
-      if (!acessoAtivo(a) && !['/api/equipe/sair','/api/equipe/entrar'].includes(path)) return res.status(403).json({erro:'Assinatura inativa. Consulte seu plano.'});
-      if ((path.startsWith('/api/contratos') || path.startsWith('/api/lixeira/contratos/')) && !a?.contratos) return res.status(403).json({erro:'Contratos não incluídos no plano.'});
-      if (path.includes('/documento') && !a?.documentos) return res.status(403).json({erro:'Documentos não incluídos no plano.'});
-      if (path.startsWith('/api/equipe') && !a?.equipe && !['/api/equipe/sair','/api/equipe/entrar'].includes(path)) return res.status(403).json({erro:'Equipe não incluída no plano.'});
-    }
-    next();
+    payload = jwt.verify(raw.slice(7), process.env.JWT_SECRET, { issuer: 'techtag-api', audience: 'techtag-app' });
   } catch { return res.status(401).json({ erro: 'Token inválido ou expirado.' }); }
+  // Database or subscription lookup failures are server errors, not expired logins.
+  const q = await pool.query('SELECT u.id,u.nome,u.email,u.papel,u.instituicao_id,u.ativo,(to_jsonb(u)->>\'senha_alterada_em\')::timestamptz AS senha_alterada_em,i.nome AS instituicao_nome,i.tipo AS instituicao_tipo,i.limite_usuarios,i.codigo_convite FROM usuarios u JOIN instituicoes i ON i.id=u.instituicao_id WHERE u.id=$1', [payload.sub]);
+  if (!q.rowCount || !q.rows[0].ativo) return res.status(401).json({ erro: 'Sessão inválida ou usuário inativo.' });
+  const alterada = q.rows[0].senha_alterada_em;
+  if (alterada && payload.iat < Math.floor(new Date(alterada).getTime() / 1000)) return res.status(401).json({ erro: 'Sua senha foi alterada. Entre novamente.' });
+  req.user = q.rows[0];
+  const path=req.path;
+  if (/^\/api\/(equipamentos|contratos|responsaveis|historico|lixeira|equipe|operacoes)(\/|$)/.test(path)) {
+    const a=await assinatura(pool,req.user.instituicao_id);
+    req.plano=a;
+    if (!acessoAtivo(a) && !['/api/equipe/sair','/api/equipe/entrar'].includes(path)) return res.status(403).json({erro:'Assinatura inativa. Consulte seu plano.'});
+    if ((path.startsWith('/api/contratos') || path.startsWith('/api/lixeira/contratos/')) && !a?.contratos) return res.status(403).json({erro:'Contratos não incluídos no plano.'});
+    if (path.includes('/documento') && !a?.documentos) return res.status(403).json({erro:'Documentos não incluídos no plano.'});
+    if (path.startsWith('/api/equipe') && !a?.equipe && !['/api/equipe/sair','/api/equipe/entrar'].includes(path)) return res.status(403).json({erro:'Equipe não incluída no plano.'});
+  }
+  next();
 });
 const admin = (req, res, next) => req.user?.papel === 'admin' ? next() : res.status(403).json({ erro: 'Apenas administradores podem realizar esta ação.' });
 /** Membros podem criar e editar apenas equipamentos. */
