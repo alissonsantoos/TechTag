@@ -5,10 +5,27 @@ import {Icone} from './Icone';
 const resources=['equipamentos','contratos','responsaveis','historico','documentos'] as const;
 const names={equipamentos:'Inventário',contratos:'Contratos',responsaveis:'Responsáveis',historico:'Histórico',documentos:'Documentos'};
 type Data=Record<typeof resources[number],Registro[]>;
-export function useReportData(session:Sessao|null,refresh:number){
- const [data,setData]=useState<Data|null>(null),[error,setError]=useState('');
- useEffect(()=>{setData(null);setError('');if(!session)return;let active=true;
- Promise.all(resources.map(async k=>{try{const v=await api<Registro[]>(k==='documentos'?'/api/contratos/documentos/relatorio':'/api/'+k,session.token);if(!Array.isArray(v))throw Error('Resposta inválida');return [k,v] as const}catch(e){if((k==='contratos'||k==='documentos')&&/não incluídos|Apenas administradores|Disponível apenas/i.test(String(e)))return [k,[]] as const;throw e}})).then(v=>{if(active)setData(Object.fromEntries(v) as Data)}).catch(()=>{if(active)setError('Não foi possível atualizar os dados dos relatórios e alertas.')});return()=>{active=false}},[session,refresh]);return {data,error}}
+export function useReportData(session:Sessao|null,refresh:number,full=false,contracts?:boolean,documents?:boolean){
+ const scope=session?session.instituicao.id+':'+session.usuario.id:'';
+ const [result,setResult]=useState<{scope:string;full:boolean;data:Data}|null>(null);
+ const [failure,setFailure]=useState<{scope:string;full:boolean;message:string}|null>(null);
+ useEffect(()=>{
+  if(!session){setResult(null);setFailure(null);return}
+  let active=true;setFailure(null);
+  const requested=full?resources:['equipamentos','contratos'] as const;
+  const empty:Data={equipamentos:[],contratos:[],responsaveis:[],historico:[],documentos:[]};
+  Promise.all(requested.map(async k=>{
+   if((k==='contratos'&&contracts===false)||(k==='documentos'&&(documents===false||contracts===false)))return [k,[]] as const;
+   try{const v=await api<Registro[]>(k==='documentos'?'/api/contratos/documentos/relatorio':'/api/'+k,session.token);if(!Array.isArray(v))throw Error('Resposta inválida');return [k,v] as const}
+   catch(e){if((k==='contratos'||k==='documentos')&&/não incluídos|Apenas administradores|Disponível apenas/i.test(String(e)))return [k,[]] as const;throw e}
+  })).then(v=>{if(active)setResult({scope,full,data:{...empty,...Object.fromEntries(v)}})}).catch(()=>{if(active)setFailure({scope,full,message:full?'Não foi possível atualizar os relatórios.':'Não foi possível atualizar os alertas.'})});
+  return()=>{active=false};
+ },[session,scope,refresh,full,contracts,documents]);
+ const current=result?.scope===scope?result:null;
+ const safeData=current?{...current.data,contratos:contracts===false?[]:current.data.contratos,documentos:documents===false||contracts===false?[]:current.data.documentos}:null;
+ const error=failure?.scope===scope&&failure.full===full?failure.message:'';
+ return {data:current&&(!full||current.full)?safeData:null,error,alertsData:safeData,alertsError:!current?error:''};
+}
 const today=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`};
 function days(v:unknown){const s=String(v||'').slice(0,10);return /^\d{4}-\d{2}-\d{2}$/.test(s)?Math.round((Date.parse(s)-Date.parse(today()))/86400000):NaN}
 export function Notifications({data,error,go}:{data:Data|null,error:string,go:(p:string)=>void}){const [open,setOpen]=useState(false);const alerts=data?[...data.contratos.flatMap(r=>{const d=days(r.data_vencimento);return d<=30?[{id:r.id,title:d<0?'Contrato vencido':'Contrato a vencer',detail:`${r.numero||'Contrato'} · ${show(r.data_vencimento,'data_vencimento')} · ${d<0?`${-d} dia(s) de atraso`:`${d} dia(s)`}`,page:'contratos'}]:[]}),...data.equipamentos.filter(r=>r.status==='manutencao').map(r=>({id:r.id,title:'Equipamento em manutenção',detail:String(r.hostname),page:'equipamentos'}))]:[];useEffect(()=>{if(!open)return;const f=(e:KeyboardEvent)=>{if(e.key==='Escape')setOpen(false)};window.addEventListener('keydown',f);return()=>window.removeEventListener('keydown',f)},[open]);return <div className="notification-anchor"><button aria-label={`Notificações: ${alerts.length} alertas ativos`} aria-expanded={open} onClick={()=>setOpen(!open)}><Icone nome="sino"/>{alerts.length>0&&<span className="notification-count">{alerts.length}</span>}</button>{open&&<section className="panel notification-pop" aria-label="Notificações"><div className="toolbar"><h3>Notificações</h3><button onClick={()=>setOpen(false)} aria-label="Fechar notificações">×</button></div>{error&&<p role="alert">{error}</p>}{!data&&!error&&<p>Carregando alertas…</p>}{data&&!alerts.length&&<p>Nenhum alerta ativo.</p>}{alerts.map(a=><button className="notification-item" key={a.page+a.id} onClick={()=>{setOpen(false);go(a.page)}}><strong>{a.title}</strong><span>{a.detail}</span></button>)}</section>}</div>}

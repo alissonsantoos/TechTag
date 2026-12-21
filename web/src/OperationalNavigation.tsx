@@ -1,4 +1,4 @@
-import React,{useState} from 'react';
+import React,{useState,useEffect} from 'react';
 import {OperationsSummary} from './Operations';
 import {Icone,type NomeIcone} from './Icone';
 import {type Category} from './operations-shared';
@@ -34,8 +34,9 @@ export function OperationalNavigation({page,admin,contracts,navigate}:{page:stri
 }
 
 export function OperationalHub({admin,contracts,token,navigate}:{admin:boolean;contracts?:boolean;token:string;navigate:(page:string)=>void}){
- const [view,setView]=useState<'modules'|'indicators'>('modules');
+ const [view,setView]=useState<'modules'|'indicators'>(()=>{try{return sessionStorage.getItem('techtag-web-operations-view')==='indicators'?'indicators':'modules'}catch{return 'modules'}});
  const indicators=admin&&view==='indicators';
+ useEffect(()=>{try{sessionStorage.setItem('techtag-web-operations-view',indicators?'indicators':'modules')}catch{/* Storage is optional. */}},[indicators]);
  return <div className="ops-area operational-hub">
   {admin&&<div className="op-hub-toolbar">
    <div className="op-hub-tabs" role="group" aria-label="Seções de gestão operacional"><button type="button" aria-pressed={!indicators} onClick={()=>setView('modules')}><Icone nome="mais" tamanho={18}/> Módulos</button><button type="button" aria-pressed={indicators} onClick={()=>setView('indicators')}><Icone nome="grafico" tamanho={18}/> Indicadores</button></div>

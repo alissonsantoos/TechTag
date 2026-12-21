@@ -22,11 +22,13 @@ try{
  async function login(role,rows,contracts,width=1440){
   const page=await browser.newPage({viewport:{width,height:1000}});
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
-  const state={logins:0,checks:0,authStatus:200,subscriptionStatus:200};
+  const state={logins:0,checks:0,authStatus:200,subscriptionStatus:200,paths:[],delayEquipment:0};
   const profile={usuario:{id:role,nome:'Usuário de teste',email:'ci@example.com',papel:role},instituicao:{id:'demo',nome:'Instituição de teste',tipo:'profissional'}};
   const inventory=rows.map(r=>({...r,resultado:null,conferido_em:null,observacoes:null}));
   await page.route('**/api/**',async route=>{
    const path=new URL(route.request().url()).pathname;
+   state.paths.push(path);
+   if(path==='/api/equipamentos'&&state.delayEquipment)await delay(state.delayEquipment);
    let body=[],status=200;
    if(path==='/api/auth/login'){state.logins++;body={token:'simulado',...profile}}
    else if(path==='/api/auth/me'){state.checks++;assert.equal(route.request().headers().authorization,'Bearer simulado');status=state.authStatus;body=status===200?profile:{erro:status===401?'Sessão inválida':'Servidor indisponível'}}
@@ -57,6 +59,9 @@ try{
   return {page,errors,state};
  }
  const {page,errors,state}=await login('admin',data,true);
+ // Initial dashboard uses one equipment read and does not download reports that are not open.
+ assert.equal(state.paths.filter(p=>p==='/api/equipamentos').length,1);
+ for(const path of ['/api/responsaveis','/api/historico','/api/contratos/documentos/relatorio'])assert.ok(!state.paths.includes(path),`Requisição desnecessária: ${path}`);
  // A new deployment / browser refresh must restore the token without resubmitting credentials.
  assert.equal(await page.evaluate(()=>sessionStorage.getItem('techtag-web-session')),'simulado');
  await page.reload();
@@ -83,6 +88,12 @@ try{
  await page.screenshot({path:'test-output/dashboard.png',fullPage:true});
  await page.getByRole('button',{name:'Gestão operacional',exact:true}).click();
  await page.getByRole('heading',{name:'Ativos e patrimônio'}).waitFor();
+ // Reopening a module must never render the dashboard or a checkout/login intermediate.
+ await page.addInitScript(()=>{window.techTagUnexpected=[];new MutationObserver(()=>{for(const el of document.querySelectorAll('h1,h2'))if(/^(Visão geral|Bem-vindo de volta|Acesso restrito)$/.test(el.textContent||''))window.techTagUnexpected.push(el.textContent)}).observe(document,{subtree:true,childList:true})});
+ await page.reload();
+ await page.getByRole('heading',{name:'Ativos e patrimônio'}).waitFor();
+ assert.deepEqual(await page.evaluate(()=>window.techTagUnexpected),[]);
+ assert.equal(await page.evaluate(()=>sessionStorage.getItem('techtag-web-page')),'operacoes');
  assert.equal(await page.getByRole('heading',{name:'Indicadores operacionais'}).count(),0);
  await page.getByRole('searchbox',{name:'Buscar módulo'}).fill('licencas');
  await page.getByRole('button',{name:'Licenças de software',exact:true}).waitFor();
@@ -92,6 +103,9 @@ try{
  await page.screenshot({path:'test-output/gestao.png',fullPage:true});
  await page.getByRole('button',{name:'Indicadores',exact:true}).click();
  await page.getByText('Prazos em atraso',{exact:true}).waitFor();
+ await page.reload();
+ await page.getByText('Prazos em atraso',{exact:true}).waitFor();
+ assert.deepEqual(await page.evaluate(()=>window.techTagUnexpected),[]);
  assert.equal(await page.getByRole('heading',{name:'Contratos e documentos'}).count(),0);
  assert.match(await page.locator('.op-costs').innerText(),/2\.450,00/);
  assert.match(await page.locator('.op-priority').innerText(),/Prazos em atraso[\s\S]*2/);
@@ -109,6 +123,10 @@ try{
  await page.getByRole('button',{name:/Conferência de inventário/}).click();
  await page.getByRole('heading',{name:'Inventário de equipamentos'}).waitFor();
  await page.getByText('5 de 5 equipamentos',{exact:true}).waitFor();
+ await page.reload();
+ await page.getByRole('heading',{name:'Inventário de equipamentos'}).waitFor();
+ await page.getByText('5 de 5 equipamentos',{exact:true}).waitFor();
+ assert.deepEqual(await page.evaluate(()=>window.techTagUnexpected),[]);
  assert.ok(await page.getByRole('row').filter({hasText:'PC-004'}).getByText('Locado',{exact:true}).isVisible());
  await page.getByLabel('Filtrar propriedade').selectOption('Locado');
  await page.getByText('1 de 5 equipamentos',{exact:true}).waitFor();
@@ -138,6 +156,7 @@ try{
  await page.getByRole('dialog',{name:'Confirmar ação'}).getByRole('button',{name:'Confirmar',exact:true}).click();
  await page.getByRole('heading',{name:'Bem-vindo de volta'}).waitFor();
  assert.equal(await page.evaluate(()=>sessionStorage.getItem('techtag-web-session')),null);
+ assert.equal(await page.evaluate(()=>sessionStorage.getItem('techtag-web-page')),null);
  await page.reload();
  await page.getByRole('heading',{name:'Bem-vindo de volta'}).waitFor();
  assert.deepEqual(errors,[]);
