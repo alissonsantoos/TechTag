@@ -16,6 +16,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   BackHandler,
   Image,
   LayoutAnimation,
@@ -40,6 +41,7 @@ import {
 } from '../components/ui';
 import { abrirBancoUmaVez } from '../database/banco';
 import { ErroApi, TEMPO_LONGO_MS, configurarToken, ehErroDeConexao, obterUrlApi, requisicaoApi, servidorAtivo } from '../services/api';
+import { iniciarPrazoSessao, limitarPrazoSessao, sessaoVigente, tokenExpiraEm } from '../services/session';
 import { ProvedorTema, useTema, type ModoTema } from '../styles/TemaContext';
 import { dataApiParaTela, dataHoraCompletaParaTela, dataHoraParaTela, duracaoEntreDatas, dataTelaParaApi, diasAteVencimento, statusPorDias, textoPrazo } from '../utils/datas';
 import { LIMITES, mascararTelefone } from '../utils/limites';
@@ -167,6 +169,7 @@ function TelaInicial() {
   const voltarRef = useRef<() => boolean>(() => false);
 
   function navegarPara(novaTela: Tela) {
+    if (!['login','registro','recuperarSenha'].includes(novaTela) && !verificarPrazo()) return;
     if (novaTela === telaAtualRef.current) return;
 
     // Login e início de uma nova sessão limpam o histórico anterior.
@@ -184,6 +187,7 @@ function TelaInicial() {
 
   /** Troca de aba principal: zera o histórico. */
   function navegarRaiz(novaTela: Tela) {
+    if (!['login','registro','recuperarSenha'].includes(novaTela) && !verificarPrazo()) return;
     historicoTelasRef.current = [];
     telaAtualRef.current = novaTela;
     setTela(novaTela);
@@ -191,6 +195,7 @@ function TelaInicial() {
 
   /** Volta para uma tela já visitada, descartando as que vieram depois dela. */
   function retornarPara(destino: Tela) {
+    if (!['login','registro','recuperarSenha'].includes(destino) && !verificarPrazo()) return;
     const historico = historicoTelasRef.current;
     const indice = historico.lastIndexOf(destino);
     if (indice >= 0) historico.length = indice;
@@ -282,6 +287,20 @@ function TelaInicial() {
   const sincronizacaoEmCurso = useRef(false);
   const versaoLocal = useRef(0);
   const sessaoAtiva = useRef('');
+  const prazoSessaoRef = useRef(0);
+  const [prazoSessao, setPrazoSessao] = useState(0);
+  const [avisoSessao, setAvisoSessao] = useState('');
+  const sairRef = useRef<() => void>(() => undefined);
+  function definirPrazo(prazo: number) { prazoSessaoRef.current = prazo; setPrazoSessao(prazo); }
+  function iniciarSessao(token?: string) { definirPrazo(iniciarPrazoSessao(Date.now(), token)); setAvisoSessao(''); versaoLocal.current++; }
+  function verificarPrazo() {
+    if (prazoSessaoRef.current && !sessaoVigente(prazoSessaoRef.current)) {
+      sairRef.current();
+      setAvisoSessao('Sua sessão expirou. Entre novamente.');
+      return false;
+    }
+    return sessaoVigente(prazoSessaoRef.current);
+  }
   const [entrando, setEntrando] = useState(false);
   const [dicaPrimeiroAcesso, setDicaPrimeiroAcesso] = useState(false);
   const credenciaisSegundoPlano = useRef<{ email: string; senha: string } | null>(null);
@@ -354,23 +373,31 @@ function TelaInicial() {
   }, [segundosReenvio]);
 
   const [nomeUsuario, setNomeUsuario] = useState('');
-  const [emailUsuario, setEmailUsuario] = useState(() => Preferencias.getItemSync('login_email') || '');
-  const [lembrarEmail, setLembrarEmail] = useState(() => !!Preferencias.getItemSync('login_email'));
-  function lembrarAcesso(email: string) {
-    try { if (lembrarEmail) Preferencias.setItemSync('login_email', email); else Preferencias.removeItemSync('login_email'); } catch { /* preferência opcional */ }
-  }
+  const [emailUsuario, setEmailUsuario] = useState('');
+  useEffect(() => { try { Preferencias.removeItemSync('login_email'); } catch { /* preferência antiga opcional */ } }, []);
   const [senhaUsuario, setSenhaUsuario] = useState('');
   const [usuarioLogado, setUsuarioLogado] = useState<string | null>(null);
+  useEffect(() => { sairRef.current = sairUsuario; });
+  useEffect(() => {
+    if (!prazoSessao) return;
+    verificarPrazo();
+    const timer = setTimeout(verificarPrazo, Math.max(0, prazoSessao - Date.now()));
+    const appState = AppState.addEventListener('change', estado => { if (estado === 'active') verificarPrazo(); });
+    return () => { clearTimeout(timer); appState.remove(); };
+  }, [prazoSessao]);
   const [planoMobile, setPlanoMobile] = useState<{ identidade:string; ativa:boolean; assinatura:{nome:string; codigo:string; expira_em:string|null; limite_equipamentos:number|null; limite_usuarios:number|null; contratos:boolean; equipe:boolean}|null; uso:{equipamentos:number; usuarios:number} }|null>(null);
   const [erroPlanoMobile,setErroPlanoMobile]=useState('');
   const [mostrarPlanoMobile,setMostrarPlanoMobile]=useState(false);
   const [operacoesIdentidade,setOperacoesIdentidade]=useState('');
   const identidadePlano = `${emailLogado}:${instituicaoId}`;
-  async function consultarPlanoMobile(){
-    const identidade=identidadePlano;
+  const consultaPlanoRef = useRef(0);
+  async function consultarPlanoMobile(identidade = identidadePlano){
+    if (!verificarPrazo()) return;
+    const consulta=++consultaPlanoRef.current;
+    const prazo=prazoSessaoRef.current;
     try { const r=await requisicaoApi<Omit<NonNullable<typeof planoMobile>,'identidade'>>('/api/saas/assinatura');
-      if(sessaoAtiva.current===identidade){setPlanoMobile({...r,identidade});setErroPlanoMobile('');}
-    } catch(e){if(sessaoAtiva.current===identidade){setPlanoMobile(null);setErroPlanoMobile(e instanceof Error?e.message:'Não foi possível validar a assinatura.');}}
+      if(consultaPlanoRef.current===consulta&&sessaoAtiva.current===identidade&&prazoSessaoRef.current===prazo&&sessaoVigente(prazo)){setPlanoMobile({...r,identidade});setErroPlanoMobile('');}
+    } catch(e){if(consultaPlanoRef.current===consulta&&sessaoAtiva.current===identidade&&prazoSessaoRef.current===prazo&&sessaoVigente(prazo)){setPlanoMobile(null);setErroPlanoMobile(e instanceof Error?e.message:'Não foi possível validar a assinatura.');}}
   }
   useEffect(()=>{if(!API_CENTRAL_ATIVA||!usuarioLogado||!instituicaoId)return;void consultarPlanoMobile();const t=setInterval(()=>void consultarPlanoMobile(),30000);return()=>clearInterval(t);},[identidadePlano,usuarioLogado]);
 
@@ -401,9 +428,9 @@ function TelaInicial() {
   }
 
   async function sincronizarFila() {
-    if (!API_CENTRAL_ATIVA || !banco || !usuarioLogado || !instituicaoId || sincronizacaoEmCurso.current || credenciaisSegundoPlano.current) return;
+    if (!API_CENTRAL_ATIVA || !banco || !usuarioLogado || !instituicaoId || sincronizacaoEmCurso.current || credenciaisSegundoPlano.current || !verificarPrazo()) return;
     const identidade = sessaoAtiva.current;
-    const aindaAtiva = () => identidade === sessaoAtiva.current;
+    const aindaAtiva = () => identidade === sessaoAtiva.current && sessaoVigente(prazoSessaoRef.current);
     sincronizacaoEmCurso.current = true;
     try {
       const pendentes = await banco.getAllAsync<{ id: string; metodo: string; caminho: string; corpo: string }>('SELECT id, metodo, caminho, corpo FROM fila_sincronizacao WHERE instituicao_id = ? ORDER BY rowid LIMIT 50;', instituicaoId);
@@ -481,6 +508,7 @@ function TelaInicial() {
     if (!API_CENTRAL_ATIVA || !banco || !usuarioLogado) return;
     void contarPendencias().then(setPendenciasSync).catch(console.warn);
     const timer = setInterval(() => {
+      if (!verificarPrazo()) return;
       void servidorAtivo().then(setServidorOnline);
       if (credenciaisSegundoPlano.current) void reautenticarRef.current();
       void sincronizarFila();
@@ -540,7 +568,8 @@ function TelaInicial() {
   async function carregarDadosInstituicaoInterno(idInstituicao: string, usarRede = true) {
     const versao = versaoLocal.current;
     const identidade = sessaoAtiva.current;
-    const aindaValido = () => versao === versaoLocal.current && identidade === sessaoAtiva.current;
+    const aindaValido = () => versao === versaoLocal.current && identidade === sessaoAtiva.current && sessaoVigente(prazoSessaoRef.current);
+    if (!aindaValido()) return;
     if (API_CENTRAL_ATIVA) {
       let registros: any[]; let historico: Evento[]; let contratosRemotos: Contrato[]; let responsaveisRemotos: Responsavel[];
       let sessao: Pick<SessaoApi, 'usuario' | 'instituicao'>;
@@ -612,6 +641,7 @@ function TelaInicial() {
     const membros = await banco.getAllAsync<MembroEquipe>(
       "SELECT id, nome, email, papel FROM usuarios WHERE instituicao_id = ? ORDER BY CASE papel WHEN 'admin' THEN 0 ELSE 1 END, nome;", idInstituicao,
     );
+    if (!aindaValido()) return;
     setEquipamentos(registros.map(paraEquipamento));
     setEventos(historico);
     setContratos(contratosLocais);
@@ -687,13 +717,14 @@ function TelaInicial() {
         if (tipoContaCadastro === 'profissional' && modoEquipeCadastro === 'criar' && !nomeInstituicaoCadastro.trim()) { Alert.alert('Instituição obrigatória', 'Informe o nome da empresa, escola ou órgão.'); return; }
         if (modoEquipeCadastro === 'convite' && !codigoConvite) { Alert.alert('Código obrigatório', 'Informe o código de convite da instituição.'); return; }
         const sessao = await requisicaoApi<SessaoApi>('/api/auth/register', { method: 'POST', body: JSON.stringify({ nome, email, senha: senhaUsuario, tipo: tipoContaCadastro, nomeInstituicao: nomeInstituicaoCadastro.trim(), ...(codigoConvite ? { codigoConvite } : {}) }) }, TEMPO_LONGO_MS);
-        configurarToken(sessao.token);
         await guardarCache(`sessao:${sessao.instituicao.id}`, sessao);
         const saltOffline = await gerarSalt();
         const hashOffline = await calcularHash(saltOffline, senhaUsuario);
         await banco?.runAsync('INSERT INTO autenticacao_offline (email, salt, senha_hash, sessao, atualizado_em) VALUES (?, ?, ?, ?, ?) ON CONFLICT(email) DO UPDATE SET salt=excluded.salt, senha_hash=excluded.senha_hash, sessao=excluded.sessao, atualizado_em=excluded.atualizado_em;', sessao.usuario.email, saltOffline, hashOffline, JSON.stringify(sessao), new Date().toISOString());
+        iniciarSessao(sessao.token);
         aplicarSessaoLocal(sessao);
         try { await carregarDadosInstituicaoInterno(sessao.instituicao.id, false); } catch { /* cache ainda não preparado */ }
+        if (!verificarPrazo()) return;
         void carregarDadosInstituicao(sessao.instituicao.id);
         setNomeUsuario(''); setEmailUsuario(''); setSenhaUsuario(''); setNomeInstituicaoCadastro(''); setCodigoConviteCadastro(''); navegarPara('inicio');
         Alert.alert('Cadastro concluído', sessao.instituicao.codigo_convite ? `Instituição ${sessao.instituicao.nome} criada e salva no banco central.\nCódigo de convite: ${sessao.instituicao.codigo_convite}` : `Conta criada para ${sessao.instituicao.nome} e salva no banco central.`);
@@ -739,9 +770,11 @@ function TelaInicial() {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?);`,
         usuarioId, nome, email, salt, hash, agora, idInstituicao, papel,
       );
+      iniciarSessao();
       setUsuarioLogado(nome); setEmailLogado(email); setNomePerfil(nome); setEmailPerfil(email);
       setPapelUsuario(papel);
       await carregarDadosInstituicao(idInstituicao);
+      if (!verificarPrazo()) return;
       setNomeUsuario(''); setEmailUsuario(''); setSenhaUsuario('');
       setNomeInstituicaoCadastro(''); setCodigoConviteCadastro(''); navegarPara('inicio');
       Alert.alert('Cadastro concluído', (papel === 'admin'
@@ -758,8 +791,10 @@ function TelaInicial() {
   }
 
   function aplicarSessaoLocal(sessao: SessaoApi) {
+    if (!verificarPrazo()) return;
     sessaoAtiva.current = `${sessao.usuario.email}:${sessao.instituicao.id}`;
-    configurarToken(sessao.token);
+    const expiracaoToken = tokenExpiraEm(sessao.token);
+    configurarToken(expiracaoToken && expiracaoToken > Date.now() ? sessao.token : null, prazoSessaoRef.current);
     setUsuarioLogado(sessao.usuario.nome); setEmailLogado(sessao.usuario.email); setNomePerfil(sessao.usuario.nome); setEmailPerfil(sessao.usuario.email);
     setPapelUsuario(sessao.usuario.papel); setInstituicaoId(sessao.instituicao.id); setNomeInstituicaoAtual(sessao.instituicao.nome);
     setTipoInstituicaoAtual(sessao.instituicao.tipo); setCodigoConviteAtual(sessao.instituicao.codigo_convite || '');
@@ -775,23 +810,29 @@ function TelaInicial() {
   /** Depois do login imediato, confirma a conta no servidor (token novo, papel e instituição atuais) e sincroniza. */
   async function reautenticarEmSegundoPlano() {
     const credencial = credenciaisSegundoPlano.current;
-    if (!credencial || reautenticando.current || !banco) return;
+    if (!credencial || reautenticando.current || !banco || !verificarPrazo()) return;
     reautenticando.current = true;
     try {
       const sessao = await requisicaoApi<SessaoApi>('/api/auth/login', { method: 'POST', body: JSON.stringify(credencial) }, TEMPO_LONGO_MS);
-      if (credenciaisSegundoPlano.current !== credencial) return;
+      if (credenciaisSegundoPlano.current !== credencial || !verificarPrazo()) return;
       await guardarCache(`sessao:${sessao.instituicao.id}`, sessao);
       await salvarCredencialOffline(sessao, credencial.senha);
-      if (credenciaisSegundoPlano.current !== credencial) return;
+      if (credenciaisSegundoPlano.current !== credencial || !verificarPrazo()) return;
       credenciaisSegundoPlano.current = null;
+      // A confirmation can shorten the original deadline, but never extend it.
+      definirPrazo(limitarPrazoSessao(prazoSessaoRef.current, sessao.token));
+      if (!verificarPrazo()) return;
       aplicarSessaoLocal(sessao);
+      void consultarPlanoMobile(sessaoAtiva.current);
 
       // Só atualiza a tela com os dados do servidor se não houver alterações offline esperando envio (para não sobrescrevê-las).
       // O próximo ciclo usa a instituição e a sessão atualizadas.
     } catch (erro) {
       if (credenciaisSegundoPlano.current !== credencial || !(erro instanceof ErroApi) || ![401, 403].includes(erro.status)) return;
       credenciaisSegundoPlano.current = null;
+      const prazo = prazoSessaoRef.current;
       await banco.runAsync('DELETE FROM autenticacao_offline WHERE email = ? COLLATE NOCASE;', credencial.email);
+      if (prazoSessaoRef.current !== prazo || !verificarPrazo()) return;
       Alert.alert('Entre novamente', `${erro instanceof Error ? erro.message : 'O servidor não reconheceu esta conta.'}\n\nSua sessão neste aparelho foi encerrada. Se a conta foi criada só neste aparelho (modo local), ela não existe no banco central.`);
       sairUsuario();
     } finally {
@@ -802,6 +843,8 @@ function TelaInicial() {
   useEffect(() => { reautenticarRef.current = reautenticarEmSegundoPlano; });
 
   async function entrarUsuario() {
+    if (entrando) return;
+    setAvisoSessao('');
     if (!banco) {
       Alert.alert('Aguarde', 'O banco de dados ainda está carregando.');
       return;
@@ -821,23 +864,25 @@ function TelaInicial() {
         const local = await banco.getFirstAsync<{ salt: string; senha_hash: string; sessao: string }>('SELECT salt, senha_hash, sessao FROM autenticacao_offline WHERE email = ? COLLATE NOCASE;', email);
         if (local && (await calcularHash(local.salt, senhaUsuario)) === local.senha_hash) {
           const sessaoSalva = JSON.parse(local.sessao) as SessaoApi;
+          iniciarSessao();
           credenciaisSegundoPlano.current = { email, senha: senhaUsuario };
           aplicarSessaoLocal(sessaoSalva);
           try { await carregarDadosInstituicaoInterno(sessaoSalva.instituicao.id, false); } catch { /* ainda sem cache: os dados chegam na sincronização */ }
-          lembrarAcesso(email); setEmailUsuario(''); setSenhaUsuario(''); navegarPara('inicio');
+          if (!verificarPrazo()) return;
+          setEmailUsuario(''); setSenhaUsuario(''); navegarPara('inicio');
           void reautenticarRef.current();
           return;
         }
         // Primeiro acesso neste aparelho (ou senha diferente da salva): precisa confirmar com o servidor.
         setDicaPrimeiroAcesso(true);
         const sessao = await requisicaoApi<SessaoApi>('/api/auth/login', { method: 'POST', body: JSON.stringify({ email, senha: senhaUsuario }) }, TEMPO_LONGO_MS);
-        configurarToken(sessao.token);
         await guardarCache(`sessao:${sessao.instituicao.id}`, sessao);
         await salvarCredencialOffline(sessao, senhaUsuario);
+        iniciarSessao(sessao.token);
         aplicarSessaoLocal(sessao);
         void carregarDadosInstituicao(sessao.instituicao.id);
   
-        lembrarAcesso(email); setEmailUsuario(''); setSenhaUsuario(''); navegarPara('inicio');
+        setEmailUsuario(''); setSenhaUsuario(''); navegarPara('inicio');
       } catch (erro) {
         const mensagem = erro instanceof Error ? erro.message : 'E-mail ou senha inválidos.';
         Alert.alert('Login não realizado', ehErroDeConexao(erro)
@@ -888,13 +933,14 @@ function TelaInicial() {
         await banco!.runAsync("UPDATE equipamentos SET instituicao_id = ? WHERE instituicao_id IS NULL OR instituicao_id = '';", idInstituicao);
         await banco!.runAsync("UPDATE historico SET instituicao_id = ? WHERE instituicao_id IS NULL OR instituicao_id = '';", idInstituicao);
       }
+      iniciarSessao();
       setPapelUsuario(usuario.instituicao_id ? (usuario.papel || 'admin') : 'admin');
       await carregarDadosInstituicao(idInstituicao);
+      if (!verificarPrazo()) return;
       setUsuarioLogado(usuario.nome);
       setEmailLogado(usuario.email);
       setNomePerfil(usuario.nome);
       setEmailPerfil(usuario.email);
-      lembrarAcesso(email);
       setEmailUsuario('');
       setSenhaUsuario('');
       navegarPara('inicio');
@@ -909,6 +955,9 @@ function TelaInicial() {
   }
 
   function sairUsuario() {
+    definirPrazo(0); versaoLocal.current++; consultaPlanoRef.current++;
+    setAvisoSessao(''); setMostrarSenha(false); setTemaAberto(false); setTrocaSenhaLogado(false);
+    setCodigoEnviado(false); setCodigoVerificado(false); setCodigoRecuperacao(''); setNovaSenhaRecuperacao(''); setConfirmarSenhaRecuperacao('');
     sessaoAtiva.current = '';
     credenciaisSegundoPlano.current = null;
     configurarToken(null);
@@ -922,13 +971,14 @@ function TelaInicial() {
     setEquipamentos([]); setEventos([]); setContratos([]); setResponsaveis([]); setEquipamentoSelecionado(null);
     setMenuAberto(false);
     setPendenciasSync(0);
-    setEmailUsuario(Preferencias.getItemSync('login_email') || '');
+    setEmailUsuario('');
     setSenhaUsuario('');
     navegarPara('login');
   }
 
   async function salvarPerfil() {
-    if ((!banco) || !emailLogado) return;
+    if ((!banco) || !emailLogado || !verificarPrazo()) return;
+    const prazo = prazoSessaoRef.current;
     const nome = nomePerfil.trim();
     const email = emailPerfil.trim().toLowerCase();
     if (nome.length < 3 || nome.length > LIMITES.nome) {
@@ -968,6 +1018,7 @@ function TelaInicial() {
         if (sessaoCache.usuario) { sessaoCache.usuario.nome = nome; sessaoCache.usuario.email = email; }
         await banco!.runAsync('UPDATE autenticacao_offline SET sessao=?, atualizado_em=? WHERE email=? COLLATE NOCASE;', JSON.stringify(sessaoCache), new Date().toISOString(), emailLogado);
       }
+      if (prazoSessaoRef.current !== prazo || !verificarPrazo()) return;
       setUsuarioLogado(nome);
       setEmailLogado(email);
       setNomePerfil(nome);
@@ -2019,7 +2070,7 @@ function TelaInicial() {
   }
 
   async function atualizarManual() {
-    if (atualizacaoEmCurso.current || !usuarioLogado || !instituicaoId) return;
+    if (atualizacaoEmCurso.current || !usuarioLogado || !instituicaoId || !verificarPrazo()) return;
     atualizacaoEmCurso.current = true;
     setAtualizando(true);
     try {
@@ -2167,7 +2218,8 @@ function TelaInicial() {
     );
   }
 
-  if (API_CENTRAL_ATIVA && usuarioLogado && (mostrarPlanoMobile || !planoMobile || planoMobile.identidade!==identidadePlano || !planoMobile.ativa || (!!planoMobile.assinatura?.expira_em && Date.parse(planoMobile.assinatura.expira_em)<=Date.now()))) {
+  const acessoVigente = !!usuarioLogado && sessaoVigente(prazoSessaoRef.current);
+  if (API_CENTRAL_ATIVA && acessoVigente && (mostrarPlanoMobile || !planoMobile || planoMobile.identidade!==identidadePlano || !planoMobile.ativa || (!!planoMobile.assinatura?.expira_em && Date.parse(planoMobile.assinatura.expira_em)<=Date.now()))) {
     const p=planoMobile?.identidade===identidadePlano?planoMobile:null;
     return <SafeAreaView style={e.loginArea}><ScrollView contentContainerStyle={{padding:24,gap:16}}>
       <Text style={{fontSize:26,fontWeight:'700',color:cores.azul}}>Minha assinatura</Text>
@@ -2181,9 +2233,9 @@ function TelaInicial() {
     </ScrollView></SafeAreaView>;
   }
 
-  if (API_CENTRAL_ATIVA && usuarioLogado && operacoesIdentidade===identidadePlano) return <OperationsMobile key={identidadePlano} admin={isAdmin} dark={escuro} contractsEnabled={!!planoMobile?.assinatura?.contratos} onClose={()=>setOperacoesIdentidade('')} onNavigate={dest=>{if(dest==='contratos'&&!planoMobile?.assinatura?.contratos){Alert.alert('Recurso indisponível','Seu plano não inclui contratos.');return;}setOperacoesIdentidade('');setMenuAberto(false);if(dest==='lista'||dest==='contratos')irPara(dest);else{if(dest==='historico')setEquipamentoSelecionado(null);navegarPara(dest);}}}/>;
+  if (API_CENTRAL_ATIVA && acessoVigente && operacoesIdentidade===identidadePlano) return <OperationsMobile key={identidadePlano} admin={isAdmin} dark={escuro} contractsEnabled={!!planoMobile?.assinatura?.contratos} onClose={()=>setOperacoesIdentidade('')} onNavigate={dest=>{if(dest==='contratos'&&!planoMobile?.assinatura?.contratos){Alert.alert('Recurso indisponível','Seu plano não inclui contratos.');return;}setOperacoesIdentidade('');setMenuAberto(false);if(dest==='lista'||dest==='contratos')irPara(dest);else{if(dest==='historico')setEquipamentoSelecionado(null);navegarPara(dest);}}}/>;
 
-  if (tela === 'login') {
+  if (tela === 'login' || (!acessoVigente && !['registro','recuperarSenha'].includes(tela))) {
     return (
       <SafeAreaView style={e.loginArea}>
         <StatusBar style={escuro ? 'light' : 'dark'} />
@@ -2237,12 +2289,7 @@ function TelaInicial() {
             </Pressable>
           </View>
 
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 48 }}>
-            <Text style={[e.ajuda, { flex: 1 }]}>Lembrar meu e-mail neste dispositivo</Text>
-            <Switch value={lembrarEmail} accessibilityLabel="Lembrar meu e-mail neste dispositivo" onValueChange={valor => { setLembrarEmail(valor); if (!valor) { try { Preferencias.removeItemSync('login_email'); } catch {} } }} />
-          </View>
-          <Text style={e.ajuda}>Para salvar a senha, use o gerenciador de senhas do seu dispositivo.</Text>
-
+          {!!avisoSessao && <Text accessibilityLiveRegion="polite" style={[e.ajuda, { textAlign: 'center', marginBottom: 12 }]}>{avisoSessao}</Text>}
           <Botao texto={entrando ? 'Entrando…' : 'Entrar'} aoPressionar={() => void entrarUsuario()} desabilitado={entrando} />
           {dicaPrimeiroAcesso && <Text style={[e.ajuda, { textAlign: 'center' }]}>Primeiro acesso neste aparelho: conectando ao servidor. Pode levar até 1 minuto.</Text>}
 

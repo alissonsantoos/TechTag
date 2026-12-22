@@ -142,7 +142,7 @@ const iguais = (a, b) => { const x = Buffer.from(a, 'hex'), y = Buffer.from(b, '
 
 
 const asyncRoute = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
-const tokenFor = (user, sessao) => jwt.sign({ sub: user.id, instituicaoId: user.instituicao_id, papel: user.papel }, process.env.JWT_SECRET, { expiresIn: sessao?'30m':'7d', issuer: 'techtag-api', audience: 'techtag-app' });
+const tokenFor = (user) => jwt.sign({ sub: user.id, instituicaoId: user.instituicao_id, papel: user.papel }, process.env.JWT_SECRET, { expiresIn: '30m', issuer: 'techtag-api', audience: 'techtag-app' });
 const auth = asyncRoute(async (req, res, next) => {
   const raw = req.headers.authorization || '';
   if (!raw.startsWith('Bearer ')) return res.status(401).json({ erro: 'Autenticação necessária.' });
@@ -200,7 +200,7 @@ app.post('/api/auth/register', asyncRoute(async (req, res) => {
     await client.query('INSERT INTO usuarios(id,instituicao_id,nome,email,papel,senha_hash) VALUES($1,$2,$3,$4,$5,$6)', [userId, instId, input.nome, email, role, await bcrypt.hash(input.senha, 12)]);
     await client.query('COMMIT');
     const user = { id: userId, instituicao_id: instId, nome: input.nome, email, papel: role, instituicao_nome: instName, instituicao_tipo: instType, limite_usuarios: limit, codigo_convite: invite };
-    res.status(201).json({ token: tokenFor(user,input.sessao), usuario: { id: userId, nome: input.nome, email, papel: role }, instituicao: { id: instId, nome: instName, tipo: instType, limite_usuarios: limit, codigo_convite: invite } });
+    res.status(201).json({ token: tokenFor(user), usuario: { id: userId, nome: input.nome, email, papel: role }, instituicao: { id: instId, nome: instName, tipo: instType, limite_usuarios: limit, codigo_convite: invite } });
   } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
 }));
 app.post('/api/auth/login', asyncRoute(async (req, res) => {
@@ -211,7 +211,7 @@ app.post('/api/auth/login', asyncRoute(async (req, res) => {
   const q = await pool.query('SELECT u.id,u.nome,u.email,u.papel,u.instituicao_id,u.ativo,u.senha_hash,i.nome AS instituicao_nome,i.tipo AS instituicao_tipo,i.limite_usuarios,i.codigo_convite FROM usuarios u JOIN instituicoes i ON i.id=u.instituicao_id WHERE u.email=$1', [input.email.trim().toLowerCase()]);
   const user = q.rows[0]; if (!user || !user.ativo || !(await bcrypt.compare(input.senha, user.senha_hash))) return res.status(401).json({ erro: 'E-mail ou senha inválidos.' });
   janelas.delete(chaveLogin);
-  const { senha_hash, ...publicUser } = user; res.json({ token: tokenFor(user,input.sessao), usuario: { id: user.id, nome: user.nome, email: user.email, papel: user.papel }, instituicao: { id: user.instituicao_id, nome: user.instituicao_nome, tipo: user.instituicao_tipo, limite_usuarios: user.limite_usuarios, codigo_convite: user.codigo_convite } });
+  const { senha_hash, ...publicUser } = user; res.json({ token: tokenFor(user), usuario: { id: user.id, nome: user.nome, email: user.email, papel: user.papel }, instituicao: { id: user.instituicao_id, nome: user.instituicao_nome, tipo: user.instituicao_tipo, limite_usuarios: user.limite_usuarios, codigo_convite: user.codigo_convite } });
 }));
 app.get('/api/auth/me', auth, (req, res) => { const u = req.user; res.json({ usuario: { id: u.id, nome: u.nome, email: u.email, papel: u.papel }, instituicao: { id: u.instituicao_id, nome: u.instituicao_nome, tipo: u.instituicao_tipo, limite_usuarios: u.limite_usuarios, codigo_convite: u.codigo_convite } }); });
 app.patch('/api/auth/me', auth, asyncRoute(async (req, res) => { const input = z.object({ nome: z.string().trim().min(2).max(120), email: z.string().trim().email().max(254) }).parse(req.body); const q = await pool.query('UPDATE usuarios SET nome=$1,email=$2 WHERE id=$3 RETURNING id,nome,email,papel', [input.nome, input.email.toLowerCase(), req.user.id]); res.json({ usuario: q.rows[0] }); }));

@@ -59,7 +59,7 @@ test('Inicialização real: HTTP responde 503 durante migração, login e contra
   const login=await fetch(app.base+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,senha:password})});
   assert.equal(login.status,200,app.logs());
   const {token}=await login.json();assert.ok(token);
-  const payload=jwt.decode(token);assert.equal(payload.exp-payload.iat,7*86400);
+  const payload=jwt.decode(token);assert.equal(payload.exp-payload.iat,30*60);
   for(const [sessao,seconds] of [['web',30*60],['web_persistente',30*60]]){const result=await fetch(app.base+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,senha:password,sessao})});assert.equal(result.status,200);const tokenData=jwt.decode((await result.json()).token);assert.equal(tokenData.exp-tokenData.iat,seconds)}
   const contracts=await fetch(app.base+'/api/contratos',{headers:{Authorization:'Bearer '+token}});
   assert.equal(contracts.status,200);
