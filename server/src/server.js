@@ -142,7 +142,7 @@ const iguais = (a, b) => { const x = Buffer.from(a, 'hex'), y = Buffer.from(b, '
 
 
 const asyncRoute = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
-const tokenFor = (user, sessao) => jwt.sign({ sub: user.id, instituicaoId: user.instituicao_id, papel: user.papel }, process.env.JWT_SECRET, { expiresIn: sessao==='web'?'8h':'7d', issuer: 'techtag-api', audience: 'techtag-app' });
+const tokenFor = (user, sessao) => jwt.sign({ sub: user.id, instituicaoId: user.instituicao_id, papel: user.papel }, process.env.JWT_SECRET, { expiresIn: sessao?'30m':'7d', issuer: 'techtag-api', audience: 'techtag-app' });
 const auth = asyncRoute(async (req, res, next) => {
   const raw = req.headers.authorization || '';
   if (!raw.startsWith('Bearer ')) return res.status(401).json({ erro: 'Autenticação necessária.' });
