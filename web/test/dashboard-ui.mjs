@@ -19,10 +19,10 @@ try{
  for(let i=0;i<50;i++){try{if((await fetch(root)).ok)break}catch{}if(i===49)throw Error('Preview não iniciou');await delay(100)}
  await mkdir('test-output',{recursive:true});
  browser=await chromium.launch({headless:true});
- async function login(role,rows,contracts,width=1440,remember=false){
+ async function login(role,rows,contracts,width=1440){
   const page=await browser.newPage({viewport:{width,height:1000}});
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
-  const state={logins:0,checks:0,authStatus:200,subscriptionStatus:200,paths:[],delayEquipment:0,invoice:null,paymentConfigured:true,plan:'professional',active:true,planExpiry:null,paymentOutcome:'release',remember};
+  const state={logins:0,checks:0,authStatus:200,subscriptionStatus:200,paths:[],delayEquipment:0,invoice:null,paymentConfigured:true,plan:'professional',active:true,planExpiry:null,paymentOutcome:'release'};
   const profile={usuario:{id:role,nome:'Usuário de teste',email:'ci@example.com',papel:role},instituicao:{id:'demo',nome:'Instituição de teste',tipo:'profissional'}};
   const inventory=rows.map(r=>({...r,resultado:null,conferido_em:null,observacoes:null}));
   await page.route('**/api/**',async route=>{
@@ -30,7 +30,7 @@ try{
    state.paths.push(path);
    if(path==='/api/equipamentos'&&state.delayEquipment)await delay(state.delayEquipment);
    let body=[],status=200;
-   if(path==='/api/auth/login'){state.logins++;assert.equal(route.request().postDataJSON().sessao,remember?'web_persistente':'web');body={token:'simulado',...profile}}
+   if(path==='/api/auth/login'){state.logins++;assert.equal(route.request().postDataJSON().sessao,'web');body={token:'simulado',...profile}}
    else if(path==='/api/auth/me'){state.checks++;assert.equal(route.request().headers().authorization,'Bearer simulado');status=state.authStatus;body=status===200?profile:{erro:status===401?'Sessão inválida':'Servidor indisponível'}}
    else if(path==='/api/saas/assinatura'){status=state.subscriptionStatus;body=status===200?{ativa:state.active,assinatura:{codigo:state.plan,nome:state.plan==='enterprise'?'Enterprise':'Professional',status:'ativa',contratos:contracts,documentos:contracts,limite_equipamentos:state.plan==='enterprise'?3000:500,limite_usuarios:state.plan==='enterprise'?15:4,expira_em:state.planExpiry},uso:{equipamentos:rows.length,usuarios:1}}:{erro:status===401?'Token expirado':'Servidor indisponível'}}
    else if(path==='/api/saas/planos')body=[{codigo:'professional',nome:'Professional',preco_centavos:7990,limite_equipamentos:500,limite_usuarios:4,contratos:true,documentos:true,equipe:true},{codigo:'enterprise',nome:'Enterprise',preco_centavos:19990,limite_equipamentos:3000,limite_usuarios:15,contratos:true,documentos:true,equipe:true}];
@@ -62,7 +62,7 @@ try{
   await page.goto(root);
   await page.getByLabel('E-mail',{exact:true}).fill('ci@example.com');
   await page.locator('input[type=password]').fill('senha12345');
-  if(remember)await page.getByRole('checkbox',{name:/Manter conectado por 7 dias/}).check();
+  assert.equal(await page.getByRole('checkbox',{name:/Manter conectado/}).count(),0);
   await page.getByRole('button',{name:'Entrar',exact:true}).click();
   await page.getByRole('heading',{name:'Situação dos ativos'}).waitFor();
   return {page,errors,state};
@@ -74,7 +74,7 @@ try{
  // A new deployment / browser refresh must restore the token without resubmitting credentials.
  assert.equal(await page.evaluate(()=>sessionStorage.getItem('techtag-web-session')),'simulado');
  const defaultExpiry=await page.evaluate(()=>Number(sessionStorage.getItem('techtag-web-session-expiry')));
- assert.ok(defaultExpiry-Date.now()>7.9*3600000&&defaultExpiry-Date.now()<=8*3600000);assert.equal(await page.evaluate(()=>localStorage.getItem('techtag-web-remembered-session')),null);
+ assert.ok(defaultExpiry-Date.now()>29*60000&&defaultExpiry-Date.now()<=30*60000);assert.equal(await page.evaluate(()=>localStorage.getItem('techtag-web-remembered-session')),null);
  await page.reload();
  await page.getByRole('heading',{name:'Situação dos ativos'}).waitFor();
  assert.equal(state.logins,1);
@@ -200,19 +200,25 @@ try{
  await checkout.page.screenshot({path:'test-output/assinatura-confirmacao.png',fullPage:true});
  assert.deepEqual(checkout.errors,[]);
  await checkout.page.close();
- // Explicitly remembered login survives tab storage removal, but keeps the original deadline.
- const remembered=await login('admin',data,true,1440,true);
- const rememberedExpiry=await remembered.page.evaluate(()=>JSON.parse(localStorage.getItem('techtag-web-remembered-session')).expiresAt);
- assert.ok(rememberedExpiry-Date.now()>6.99*86400000&&rememberedExpiry-Date.now()<=7*86400000);
- await remembered.page.evaluate(()=>sessionStorage.clear());await remembered.page.reload();
- await remembered.page.getByRole('heading',{name:'Situação dos ativos'}).waitFor();
- assert.equal(remembered.state.logins,1);
- assert.equal(await remembered.page.evaluate(()=>Number(sessionStorage.getItem('techtag-web-session-expiry'))),rememberedExpiry);
- await remembered.page.getByRole('button',{name:'Sair',exact:true}).click();
- await remembered.page.getByRole('dialog',{name:'Confirmar ação'}).getByRole('button',{name:'Confirmar',exact:true}).click();
+ // A remembered session from the prior release must not restore an indefinite login.
+ const remembered=await login('admin',data,true);
+ await remembered.page.evaluate(()=>{localStorage.setItem('techtag-web-remembered-session',JSON.stringify({token:'simulado',expiresAt:Date.now()+7*86400000}));sessionStorage.clear()});
+ await remembered.page.reload();
  await remembered.page.getByRole('heading',{name:'Bem-vindo de volta'}).waitFor();
  assert.equal(await remembered.page.evaluate(()=>localStorage.getItem('techtag-web-remembered-session')),null);
+ assert.equal(remembered.state.logins,1);
  await remembered.page.close();
+ // Old long-lived JWTs cannot restore a Web session older than thirty minutes.
+ const legacy=await login('admin',data,true);
+ await legacy.page.evaluate(()=>{
+  const iat=Math.floor(Date.now()/1000)-31*60;
+  sessionStorage.setItem('techtag-web-session','e30.'+btoa(JSON.stringify({iat,exp:iat+7*86400}))+'.signature');
+  sessionStorage.setItem('techtag-web-session-expiry',String(Date.now()+7*86400000));
+ });
+ await legacy.page.reload();
+ await legacy.page.getByRole('heading',{name:'Bem-vindo de volta'}).waitFor();
+ assert.equal(await legacy.page.evaluate(()=>sessionStorage.getItem('techtag-web-session')),null);
+ await legacy.page.close();
  // Expiring locally does not ask the API for a fresh session or leave protected content visible.
  const timed=await login('admin',data,true);
  await timed.page.evaluate(()=>sessionStorage.setItem('techtag-web-session-expiry',String(Date.now()-1000)));
