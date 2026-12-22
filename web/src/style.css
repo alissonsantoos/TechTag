@@ -139,4 +139,4 @@ aside>.brand{justify-content:center;margin:6px 0 18px;min-height:64px;font-size:
 @media(max-width:1300px){.billing-page .plan-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:600px){.billing-page{gap:14px}.billing-page .saas-summary{padding:16px}.billing-page .plan-grid{grid-template-columns:minmax(0,1fr)}.checkout-pending,.payment-availability{padding:14px}.payment-availability button,.billing-page .checkout-actions button,.checkout-page .checkout-actions button{width:100%}.billing-total{flex-wrap:wrap}.billing-page .billing-price{font-size:1.45rem}}
 
-.remember-session{display:flex;align-items:flex-start;gap:10px;margin:15px 0 19px;font-size:14px;line-height:1.45;cursor:pointer}.remember-session input{width:17px;height:17px;accent-color:var(--blue);margin:3px 0 0;flex-shrink:0}.remember-session span{display:block}.remember-session small{display:block;font-size:12px;font-weight:400;letter-spacing:0;margin-top:3px}.payment-check-note{font-size:12px!important;color:var(--muted);margin:8px 0!important}
+.payment-check-note{font-size:12px!important;color:var(--muted);margin:8px 0!important}
