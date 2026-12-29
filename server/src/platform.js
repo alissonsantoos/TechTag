@@ -7,6 +7,18 @@ export function installPlatform(app,pool,auth,wrap){
  app.get('/api/platform/instituicoes',auth,guard,wrap(async(req,res)=>{
   res.json((await pool.query(`SELECT i.id,i.nome,i.tipo,a.plano_codigo,a.status,a.expira_em,p.preco_centavos,(SELECT plano_codigo FROM saas_solicitacoes s WHERE s.instituicao_id=i.id AND s.status='pendente') AS solicitado,(SELECT count(*)::int FROM usuarios u WHERE u.instituicao_id=i.id AND u.ativo) usuarios,(SELECT count(*)::int FROM equipamentos e WHERE e.instituicao_id=i.id AND e.excluido_em IS NULL) equipamentos FROM instituicoes i JOIN assinaturas a ON a.instituicao_id=i.id JOIN planos p ON p.codigo=a.plano_codigo ORDER BY i.nome,i.id`)).rows);
  }));
+ app.get('/api/platform/recorrencias',auth,guard,wrap(async(req,res)=>{
+  res.json((await pool.query(`SELECT r.id,i.nome AS instituicao,r.ambiente,r.plano_codigo,r.valor_centavos,r.status,r.subscription_id,r.periodo_pago_ate,r.criado_em,a.versao,a.documento_hash,a.aceito_em,(SELECT coalesce(sum(p.valor_centavos),0)::int FROM saas_recorrencia_pagamentos p WHERE p.recorrencia_id=r.id AND p.status IN ('RECEIVED','CONFIRMED')) AS recebido_centavos FROM saas_recorrencias r JOIN instituicoes i ON i.id=r.instituicao_id JOIN saas_aceites a ON a.id=r.aceite_id ORDER BY r.criado_em DESC LIMIT 300`)).rows);
+ }));
+ app.get('/api/platform/aceites',auth,guard,wrap(async(req,res)=>{
+  res.json((await pool.query(`SELECT a.id,i.nome AS instituicao,a.ambiente,a.plano_codigo,a.valor_centavos,a.versao,a.documento_hash,a.aceito_em FROM saas_aceites a JOIN instituicoes i ON i.id=a.instituicao_id ORDER BY a.aceito_em DESC LIMIT 300`)).rows);
+ }));
+ app.get('/api/platform/aceites/:id',auth,guard,wrap(async(req,res)=>{
+  const id=z.string().uuid().parse(req.params.id);
+  const a=(await pool.query('SELECT a.*,i.nome AS instituicao FROM saas_aceites a JOIN instituicoes i ON i.id=a.instituicao_id WHERE a.id=$1',[id])).rows[0];
+  if(!a)return res.status(404).json({erro:'Aceite não encontrado.'});
+  res.json(a);
+ }));
  app.patch('/api/platform/instituicoes/:id/assinatura',auth,guard,wrap(async(req,res)=>{
   const id=z.string().uuid().parse(req.params.id);
   const input=z.object({plano_codigo:z.enum(['free','individual','professional','enterprise','legado']),status:z.enum(['ativa','avaliacao','suspensa','cancelada']),expira_em:z.string().datetime().nullable()}).strict().parse(req.body);

@@ -152,3 +152,5 @@ export function installCheckout(app,pool,auth,wrap,gateway=asaas){
   res.sendStatus(200);
  }));
 }
+
+export {locked,fits,activate,safeInvoiceUrl};

@@ -1,0 +1,43 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {randomUUID} from 'node:crypto';
+import pg from 'pg';
+import {applyPayment,reconcile} from '../src/recurring-billing.js';
+import {monthEnd} from '../src/billing-policy.js';
+const url=process.env.TEST_OPERATIONS_DATABASE_URL;
+test('recurring PostgreSQL: additive migration, unique open recurrence, verified renewal, replay, cancellation and isolation',{skip:!url},async()=>{
+ const client=new pg.Client({connectionString:url});
+ const schema='billing_test_'+randomUUID().replaceAll('-','');
+ const prev=process.env.ASAAS_BILLING_MODE;
+ process.env.ASAAS_BILLING_MODE='sandbox';
+ await client.connect();
+ try{
+  await client.query('CREATE SCHEMA '+schema);await client.query('SET search_path TO '+schema);
+  await client.query((await readFile(new URL('../sql/supabase.sql',import.meta.url),'utf8')).replace('CREATE EXTENSION IF NOT EXISTS pgcrypto;',''));
+  for(const name of ['001_saas','003_checkout','004_requests','005_direct','008_recurring_billing','008_recurring_billing'])await client.query(await readFile(new URL('../sql/migrations/'+name+'.sql',import.meta.url),'utf8'));
+  const i=randomUUID(),u=randomUUID(),r=randomUUID(),a=randomUUID(),other=randomUUID(),due=new Date().toISOString().slice(0,10);
+  await client.query("INSERT INTO instituicoes(id,nome,tipo) VALUES($1,'A','individual'),($2,'B','individual')",[i,other]);
+  await client.query("INSERT INTO usuarios(id,instituicao_id,nome,email,senha_hash) VALUES($1,$2,'Admin','a@example.invalid','fake')",[u,i]);
+  await client.query("UPDATE assinaturas SET plano_codigo='free',status='ativa',expira_em=NULL WHERE instituicao_id=$1",[i]);
+  await client.query("INSERT INTO saas_aceites(id,instituicao_id,usuario_id,ambiente,plano_codigo,valor_centavos,versao,documento,documento_hash) VALUES($1,$2,$3,'sandbox','individual',2990,'v1','texto','hash')",[a,i,u]);
+  const insert="INSERT INTO saas_recorrencias(id,instituicao_id,ambiente,plano_codigo,plano_anterior,valor_centavos,aceite_id,customer_id,subscription_id,status,primeiro_vencimento) VALUES($1,$2,'sandbox','individual','free',2990,$3,'cus_test','sub_test','pendente',$4)";
+  await client.query(insert,[r,i,a,due]);
+  await assert.rejects(client.query(insert.replace("'sub_test'","'sub_other'"),[randomUUID(),i,a,due]),{code:'23505'});
+  const provider={id:'sub_test',externalReference:r,customer:'cus_test',billingType:'PIX',cycle:'MONTHLY',value:29.9};
+  const pay={id:'pay_test',subscription:'sub_test',customer:'cus_test',billingType:'PIX',value:29.9,dueDate:due,status:'RECEIVED'};
+  const pool={connect:async()=>({query:(...args)=>client.query(...args),release(){}})};
+  const gateway=async(path,body,method)=>method==='DELETE'?{id:'sub_test',deleted:true}:path.includes('/payments?')?{data:[pay],hasMore:false}:provider;
+  assert.equal((await reconcile(pool,i,gateway)).ativa,true);
+  assert.equal((await reconcile(pool,i,gateway)).ativa,true);
+  assert.equal((await client.query('SELECT count(*)::int n FROM saas_recorrencia_pagamentos')).rows[0].n,1);
+  const expiry=(await client.query('SELECT expira_em FROM assinaturas WHERE instituicao_id=$1',[i])).rows[0].expira_em;
+  assert.equal(expiry.toISOString(),monthEnd(due));
+  assert.equal((await client.query('SELECT plano_codigo FROM assinaturas WHERE instituicao_id=$1',[other])).rows[0].plano_codigo,'pendente');
+  const q=(await client.query('SELECT * FROM saas_recorrencias WHERE id=$1',[r])).rows[0];
+  assert.equal(await applyPayment(client,q,{...pay,id:'pay_wrong',value:1}),false);
+  assert.equal((await reconcile(pool,i,gateway,true)).liberada,true);
+  assert.equal((await client.query('SELECT status FROM saas_recorrencias WHERE id=$1',[r])).rows[0].status,'cancelada');
+  assert.equal((await client.query('SELECT expira_em FROM assinaturas WHERE instituicao_id=$1',[i])).rows[0].expira_em.toISOString(),expiry.toISOString());
+ }finally{if(prev===undefined)delete process.env.ASAAS_BILLING_MODE;else process.env.ASAAS_BILLING_MODE=prev;await client.query('ROLLBACK');await client.query('RESET search_path');await client.query('DROP SCHEMA IF EXISTS '+schema+' CASCADE');await client.end();}
+});
