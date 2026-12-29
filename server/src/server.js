@@ -1,6 +1,8 @@
 import {identifyInventoryImport} from './inventory-import.js';
 import {installOperations} from './operations.js';
 import {installCheckout,confirm} from './checkout.js';
+import {installRecurringBilling,reconcileRecurring} from './recurring-billing.js';
+import {billingMode} from './billing-policy.js';
 import { installPlatform } from './platform.js';
 import { acessoAtivo, assinatura, instalarSaas } from './saas.js';
 import { readFile } from 'node:fs/promises';
@@ -378,7 +380,9 @@ await migrate('003_checkout');
 await migrate('004_requests');
 await migrate('005_direct');
 instalarSaas(app,pool,auth,asyncRoute);
-installCheckout(app,pool,auth,asyncRoute);
+await migrate('008_recurring_billing');
+if(billingMode()!=='legacy')installRecurringBilling(app,pool,auth,asyncRoute);
+if(['legacy','sandbox'].includes(billingMode()))installCheckout(app,pool,auth,asyncRoute);
 await migrate('002_platform');
 installPlatform(app,pool,auth,asyncRoute);
 await migrate('006_operations');
@@ -565,8 +569,9 @@ app.post('/api/equipe/entrar', auth, asyncRoute(async (req, res) => {
 app.use((err, req, res, _next) => { if (err instanceof z.ZodError) { const sen = err.issues.find(i => ['senha', 'novaSenha', 'senhaAtual', 'codigo', 'email'].includes(String(i.path[0]))); if (sen) return res.status(400).json({ erro: sen.message, detalhes: err.issues.map(i => ({ campo: i.path.join('.'), mensagem: i.message })) }); } if (err instanceof z.ZodError) return res.status(400).json({ erro: 'Dados inválidos.', detalhes: err.issues.map(i => ({ campo: i.path.join('.'), mensagem: i.message })) }); if (err.code === 'P0001' && err.message.startsWith('SAAS_')) return res.status(403).json({erro:err.message==='SAAS_LIMITE'?'Limite do plano atingido.':'Assinatura inativa.'}); if (err.code === 'P0001' && err.message==='CONTRATO_LOCACAO_VINCULADO') return res.status(409).json({erro:'Este contrato está vinculado a equipamentos locados e deve continuar como locação.'}); if (err.code === 'P0001' && err.message==='CONTRATO_NAO_LOCACAO') return res.status(400).json({erro:'O equipamento locado precisa de um contrato do tipo locação.'}); if (err.code === '23505') return res.status(409).json({ erro: 'Já existe um registro com esses dados únicos.' }); if (err.code === '23503') return res.status(400).json({ erro: 'Uma referência relacionada não existe ou pertence a outra instituição.' }); console.error('API error', err); res.status(500).json({ erro: 'Erro interno. Consulte os logs do servidor.' }); });
 // Reconciliacao periodica de cobrancas pendentes; webhook continua sendo o caminho principal.
 let reconciliando=false;
-async function reconciliar(){if(reconciliando||process.env.ASAAS_SANDBOX_ENABLED!=='true'||!process.env.ASAAS_API_KEY)return;reconciliando=true;try{const {rows}=await pool.query('SELECT instituicao_id FROM saas_checkout WHERE pagamento_id IS NOT NULL OR criado_em <= now() - interval \'5 minutes\' ORDER BY criado_em LIMIT 100');for(const r of rows){try{await confirm(pool,r.instituicao_id);}catch(e){console.warn('Falha na reconciliacao de pagamento',r.instituicao_id);}}}catch(e){console.warn('Falha na consulta de cobrancas pendentes');}finally{reconciliando=false;}}
+async function reconciliar(){if(!['legacy','sandbox'].includes(billingMode())||reconciliando||process.env.ASAAS_SANDBOX_ENABLED!=='true'||!process.env.ASAAS_API_KEY)return;reconciliando=true;try{const {rows}=await pool.query('SELECT instituicao_id FROM saas_checkout WHERE pagamento_id IS NOT NULL OR criado_em <= now() - interval \'5 minutes\' ORDER BY criado_em LIMIT 100');for(const r of rows){try{await confirm(pool,r.instituicao_id);}catch(e){console.warn('Falha na reconciliacao de pagamento',r.instituicao_id);}}}catch(e){console.warn('Falha na consulta de cobrancas pendentes');}finally{reconciliando=false;}}
 setInterval(()=>void reconciliar(),60000).unref();
+if(billingMode()!=='legacy'){setInterval(()=>void reconcileRecurring(pool),60000).unref();setTimeout(()=>void reconcileRecurring(pool),10000).unref();}
 // Check pending attempts when the API wakes up, without delaying readiness.
 setTimeout(()=>void reconciliar(),5000).unref();
 ready=true;
