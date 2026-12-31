@@ -23,7 +23,6 @@ test('owner routes: cross-institution list, edit, block, archive, restore and au
   await client.query('CREATE SCHEMA '+schema);await client.query('SET search_path TO '+schema);
   await client.query((await readFile(new URL('../sql/supabase.sql',import.meta.url),'utf8')).replace('CREATE EXTENSION IF NOT EXISTS pgcrypto;',''));
   for(const name of ['001_saas','003_checkout','004_requests','005_direct','008_recurring_billing','002_platform','010_platform_management','010_platform_management'])await client.query(await readFile(new URL('../sql/migrations/'+name+'.sql',import.meta.url),'utf8'));
-  await client.query('CREATE TABLE recuperacao_senhas(email text)');
   await client.query("INSERT INTO instituicoes(id,nome,tipo) VALUES($1,'Owner','individual'),($2,'Cliente','profissional')",[i,j]);
   await client.query("UPDATE assinaturas SET plano_codigo='professional',status='ativa' WHERE instituicao_id=$1",[j]);
   await client.query("INSERT INTO usuarios(id,instituicao_id,nome,email,senha_hash,papel) VALUES($1,$2,'Owner','owner@example.invalid','never-return','admin'),($3,$4,'Admin','admin@example.invalid','never-return','admin'),($5,$4,'Membro','member@example.invalid','never-return','membro')",[owner,i,admin,j,member]);
