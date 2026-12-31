@@ -387,6 +387,7 @@ installAcceptanceHistory(app,pool,auth,asyncRoute);
 if(billingMode()!=='legacy')installRecurringBilling(app,pool,auth,asyncRoute);
 if(['legacy','sandbox'].includes(billingMode()))installCheckout(app,pool,auth,asyncRoute);
 await migrate('002_platform');
+await migrate('010_platform_management');
 installPlatform(app,pool,auth,asyncRoute);
 await migrate('006_operations');
 await migrate('007_contract_types');
@@ -535,11 +536,12 @@ for (const [resource, meta] of Object.entries(resources)) {
 }
 app.get('/api/equipe', auth, asyncRoute(async (req, res) => { if (req.user.instituicao_tipo !== 'profissional') return res.status(400).json({ erro: 'Recurso disponível apenas para contas empresariais.' }); const q = await pool.query('SELECT id,nome,email,papel,ativo,criado_em FROM usuarios WHERE instituicao_id=$1 ORDER BY CASE papel WHEN \'admin\' THEN 0 ELSE 1 END,nome', [req.user.instituicao_id]); res.json(q.rows); }));
 app.delete('/api/equipe/:id', auth, admin, asyncRoute(async (req, res) => {
+  if (req.params.id === process.env.SUPER_ADMIN_USER_ID?.trim().toLowerCase()) return res.status(409).json({erro:'A conta proprietária está protegida.'});
   if (req.params.id === req.user.id) return res.status(400).json({ erro: 'O administrador não pode remover a própria conta por esta tela.' });
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const membro = await client.query("SELECT id,nome FROM usuarios WHERE id=$1 AND instituicao_id=$2 AND papel='membro' FOR UPDATE", [req.params.id, req.user.instituicao_id]);
+    const membro = await client.query("SELECT id,nome FROM usuarios WHERE id=$1 AND instituicao_id=$2 AND papel='membro' AND ativo FOR UPDATE", [req.params.id, req.user.instituicao_id]);
     if (!membro.rowCount) { await client.query('ROLLBACK'); return res.status(404).json({ erro: 'Membro não encontrado ou não removível.' }); }
     const instId = randomUUID();
     await client.query("INSERT INTO instituicoes(id,nome,tipo,limite_usuarios,codigo_convite) VALUES($1,$2,'individual',1,NULL)", [instId, `${membro.rows[0].nome} (individual)`]);
