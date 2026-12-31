@@ -22,7 +22,7 @@ test('owner routes: cross-institution list, edit, block, archive, restore and au
  try{
   await client.query('CREATE SCHEMA '+schema);await client.query('SET search_path TO '+schema);
   await client.query((await readFile(new URL('../sql/supabase.sql',import.meta.url),'utf8')).replace('CREATE EXTENSION IF NOT EXISTS pgcrypto;',''));
-  for(const name of ['001_saas','003_checkout','004_requests','005_direct','008_recurring_billing','002_platform','010_platform_management','010_platform_management'])await client.query(await readFile(new URL('../sql/migrations/'+name+'.sql',import.meta.url),'utf8'));
+  for(const name of ['001_saas','003_checkout','004_requests','005_direct','008_recurring_billing','011_financial_dashboard','011_financial_dashboard','002_platform','010_platform_management','010_platform_management'])await client.query(await readFile(new URL('../sql/migrations/'+name+'.sql',import.meta.url),'utf8'));
   await client.query("INSERT INTO instituicoes(id,nome,tipo) VALUES($1,'Owner','individual'),($2,'Cliente','profissional')",[i,j]);
   await client.query("UPDATE assinaturas SET plano_codigo='professional',status='ativa' WHERE instituicao_id=$1",[j]);
   await client.query("INSERT INTO usuarios(id,instituicao_id,nome,email,senha_hash,papel) VALUES($1,$2,'Owner','owner@example.invalid','never-return','admin'),($3,$4,'Admin','admin@example.invalid','never-return','admin'),($5,$4,'Membro','member@example.invalid','never-return','membro')",[owner,i,admin,j,member]);
@@ -67,5 +67,44 @@ test('owner routes: cross-institution list, edit, block, archive, restore and au
   assert.ok((await (await get('auditoria')).json()).some(r=>r.acao==='instituicao'));
   const plan=await fetch(base+'instituicoes/'+j+'/assinatura',{method:'PATCH',headers:{'x-test-user':owner,'Content-Type':'application/json'},body:JSON.stringify({plano_codigo:'enterprise',status:'ativa',expira_em:null})});assert.equal(plan.status,200);
   assert.equal((await client.query('SELECT plano_codigo FROM assinaturas WHERE instituicao_id=$1',[j])).rows[0].plano_codigo,'enterprise');
+
+  // Finance: test both environments and real overdue evidence, rather than deriving debt from plan price.
+  for(const path of ['financeiro','financeiro/clientes','financeiro/cobrancas']){
+   assert.equal((await get(path,admin)).status,403);
+   assert.equal((await fetch(base+path)).status,401);
+  }
+  assert.equal((await get('financeiro?ambiente=invalid')).status,400);
+  const localMonth=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Bahia',year:'numeric',month:'2-digit'}).formatToParts(new Date());
+  const mes=localMonth.find(p=>p.type==='year').value+'-'+localMonth.find(p=>p.type==='month').value;
+  const expired=new Date(Date.now()-2*86400000).toISOString(),past=new Date(Date.now()-86400000).toISOString().slice(0,10),future=new Date(Date.now()+7*86400000).toISOString().slice(0,10);
+  await client.query("UPDATE assinaturas SET expira_em=$2 WHERE instituicao_id=$1",[j,expired]);
+  for(const env of ['production','sandbox']){
+   const acceptance=randomUUID(),rec=randomUUID(),amount=env==='production'?19990:7990;
+   await client.query("INSERT INTO saas_aceites(id,instituicao_id,usuario_id,ambiente,plano_codigo,valor_centavos,versao,documento,documento_hash) VALUES($1,$2,$3,$4,'enterprise',$5,'v1','texto','hash')",[acceptance,j,admin,env,amount]);
+   await client.query("INSERT INTO saas_recorrencias(id,instituicao_id,ambiente,plano_codigo,plano_anterior,valor_centavos,aceite_id,status,primeiro_vencimento,periodo_pago_ate,financeiro_conciliado_em) VALUES($1,$2,$3,'enterprise','free',$4,$5,'ativa',$6,$7,now())",[rec,j,env,amount,acceptance,past,expired]);
+   await client.query("INSERT INTO saas_recorrencia_pagamentos(ambiente,pagamento_id,recorrencia_id,valor_centavos,vencimento,status,periodo_ate,confirmado_em) VALUES($1,'pay_shared',$2,$3,$4,'RECEIVED',now(),now())",[env,rec,amount,past]);
+   // An observation that already exists in the ledger must not be counted as an open invoice.
+   await client.query("INSERT INTO saas_cobrancas_observadas(ambiente,pagamento_id,recorrencia_id,valor_centavos,vencimento,status) VALUES($1,'pay_shared',$2,$3,$4,'PENDING'),($1,'pay_overdue',$2,$3,$4,'OVERDUE'),($1,'pay_future',$2,$3,$5,'PENDING')",[env,rec,amount,past,future]);
+   await client.query("INSERT INTO saas_cobrancas_observadas(ambiente,pagamento_id,recorrencia_id,valor_centavos,vencimento,status,excluida) VALUES($1,'deleted',$2,$3,$4,'OVERDUE',true)",[env,rec,amount,past]);
+  }
+  const finance=async(env,path='')=>{const response=await get('financeiro'+path+'?ambiente='+env+'&mes='+mes);assert.equal(response.status,200);assert.equal(response.headers.get('cache-control'),'no-store');return response.json()};
+  const production=await finance('production'),sandbox=await finance('sandbox');
+  assert.equal(production.indicadores.recebido_centavos,19990);
+  assert.equal(production.indicadores.vencido_centavos,19990);
+  assert.equal(production.indicadores.em_aberto_centavos,19990);
+  assert.equal(production.indicadores.clientes_em_atraso,1);
+  assert.equal(production.indicadores.acessos_vencidos,1);
+  assert.equal(production.evolucao.length,6);
+  assert.equal(production.evolucao.at(-1).valor_centavos,19990);
+  assert.equal(sandbox.indicadores.recebido_centavos,7990);
+  const customers=await finance('production','/clientes');
+  assert.equal(customers.itens.find(r=>r.id===j).financeiro,'atraso');
+  assert.equal(customers.itens.find(r=>r.id===j).acesso,'vencido');
+  assert.equal(customers.itens.find(r=>r.id===i).financeiro,'sem_cobranca');
+  const bills=await finance('production','/cobrancas');
+  assert.equal(bills.itens.filter(r=>r.situacao==='vencida').length,1);
+  assert.equal(bills.itens.filter(r=>r.situacao==='recebida').length,1);
+  assert.equal((await (await get('financeiro/clientes?ambiente=production&mes='+mes+'&filtro=atraso&q=Empresa')).json()).itens.length,1);
+  assert.equal((await client.query('SELECT ativo FROM usuarios WHERE id=$1',[admin])).rows[0].ativo,true);
  }finally{if(http)await new Promise(resolve=>http.close(resolve));await client.query('DROP SCHEMA IF EXISTS '+schema+' CASCADE');await client.end();if(prev===undefined)delete process.env.SUPER_ADMIN_USER_ID;else process.env.SUPER_ADMIN_USER_ID=prev;}
 });

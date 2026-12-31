@@ -3,12 +3,14 @@ import {z} from 'zod';
 import {billingConfig,billingMode} from './billing-policy.js';
 import {reconcile} from './recurring-billing.js';
 import {confirm,sandboxStatus} from './checkout.js';
+import {installFinancialDashboard} from './platform-finance.js';
 export function platformAllowed(user, configured=process.env.SUPER_ADMIN_USER_ID){return typeof configured==='string' && !!configured.trim() && user?.id===configured.trim().toLowerCase() && user.ativo===true;}
 export function installPlatform(app,pool,auth,wrap){
  const guard=(req,res,next)=>platformAllowed(req.user)?next():res.status(403).json({erro:'Acesso exclusivo da administração da plataforma.'});
  app.get('/api/platform/access',auth,(req,res)=>res.set('Cache-Control','no-store').json({allowed:platformAllowed(req.user)}));
  // Owner routes deliberately bypass customer subscriptions, but never auth or the exact owner guard.
- const noStore=(_req,res,next)=>{res.set('Cache-Control','no-store');next()}; 
+ const noStore=(_req,res,next)=>{res.set('Cache-Control','no-store');next()};
+ installFinancialDashboard(app,pool,auth,guard,noStore,wrap); 
  app.get('/api/platform/resumo',auth,guard,noStore,wrap(async(req,res)=>{
   const summary=(await pool.query(`SELECT 
   (SELECT count(*)::int FROM instituicoes) AS instituicoes,
