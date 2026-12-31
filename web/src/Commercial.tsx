@@ -1,5 +1,5 @@
 import {PlatformBilling} from './PlatformBilling';
-import {BillingTerms} from './BillingTerms';
+import {AcceptanceHistory,BillingTerms} from './BillingTerms';
 import {documentMask} from './masks';
 import {useEffect,useState,useRef} from 'react';
 import {CheckoutPending,PaymentAvailability,useAutoPaymentCheck,type PaymentStatus,type PendingInvoice,type CheckoutResult} from './CheckoutPending';
@@ -31,12 +31,12 @@ export function Commercial({token,refresh,admin,onUpdated}:{token:string;refresh
  useEffect(()=>{if(!busy)void load();return()=>{loadSeq.current++}},[token,refresh,revision,busy]);
  const [accepted,setAccepted]=useState(false);
  const termsRequired=!!paymentStatus?.recorrente;
- useEffect(()=>setAccepted(false),[selected?.codigo,paymentStatus?.termos?.hash]);
+ useEffect(()=>setAccepted(false),[selected?.codigo,selected?.preco_centavos,paymentStatus?.termos?.hash]);
  const available=paymentStatus?.configurado===true;
  const retry=()=>{setError('');setNotice('');setRevision(v=>v+1)};
  async function change(action:'create'|'verify'|'cancel'='create'){
   if(inFlight.current||busy||!admin||!loaded||refreshing)return;
-  if(action==='create'?(!selected||!!invoice||(termsRequired&&!accepted)||currentStatus==='suspensa'||currentStatus==='cancelada'||(selected.codigo!=='free'&&!available)):!available)return;
+  if(action==='create'?(!selected||!!invoice||!paymentStatus||(termsRequired&&(!paymentStatus.termos||!accepted))||currentStatus==='suspensa'||currentStatus==='cancelada'||(selected.codigo!=='free'&&!available)):!available)return;
   inFlight.current=true;
   if(action!=='create')setLastChecked(Date.now());
   loadSeq.current++;
@@ -67,8 +67,9 @@ export function Commercial({token,refresh,admin,onUpdated}:{token:string;refresh
     </article>
    })}</div>
   </section>
-  {selected&&!invoice&&<section className="panel billing-confirm" ref={confirmRef}><div className="billing-heading"><h3>Confirmar {selected.nome}</h3><p>{selected.codigo==='free'?'A mudança é imediata se os limites forem compatíveis.':termsRequired?'O plano atual permanece até a confirmação do primeiro Pix; novas cobranças serão geradas mensalmente.':'Seu plano atual permanece até a confirmação do pagamento de teste.'}</p></div><div className="billing-total"><span>{selected.codigo==='free'?'Novo valor mensal':termsRequired?'Valor mensal · Pix':'Cobrança de teste · 30 dias'}</span><strong>{money(selected.preco_centavos)}</strong></div>{selected.codigo!=='free'&&<label>{paymentStatus?.ambiente==='production'?'CPF/CNPJ do pagador':'CPF/CNPJ de teste'}<input value={cpf} onChange={e=>setCpf(documentMask(e.target.value))} inputMode="numeric" maxLength={18} placeholder="CPF ou CNPJ"/></label>}<BillingTerms status={paymentStatus} accepted={accepted} onChange={setAccepted} paid={selected.codigo!=='free'}/><div className="checkout-actions"><button className="primary" disabled={busy||refreshing||!loaded||(termsRequired&&!accepted)||(selected.codigo!=='free'&&(!available||![11,14].includes(cpf.replace(/\D/g,'').length)))} onClick={()=>void change()}>{selected.codigo==='free'?'Confirmar alteração':'Continuar para pagamento'}</button><button disabled={busy} onClick={()=>setSelected(null)}>Cancelar</button></div></section>}
+  {selected&&!invoice&&<section className="panel billing-confirm" ref={confirmRef}><div className="billing-heading"><h3>Confirmar {selected.nome}</h3><p>{selected.codigo==='free'?'A mudança é imediata se os limites forem compatíveis.':termsRequired?'O plano atual permanece até a confirmação do primeiro Pix; novas cobranças serão geradas mensalmente.':'Seu plano atual permanece até a confirmação do pagamento de teste.'}</p></div><div className="billing-total"><span>{selected.codigo==='free'?'Novo valor mensal':termsRequired?'Valor mensal · Pix':'Cobrança de teste · 30 dias'}</span><strong>{money(selected.preco_centavos)}</strong></div>{selected.codigo!=='free'&&<label>{paymentStatus?.ambiente==='production'?'CPF/CNPJ do pagador':'CPF/CNPJ de teste'}<input value={cpf} onChange={e=>setCpf(documentMask(e.target.value))} inputMode="numeric" maxLength={18} placeholder="CPF ou CNPJ"/></label>}<BillingTerms status={paymentStatus} accepted={accepted} onChange={setAccepted} paid={selected.codigo!=='free'}/><div className="checkout-actions"><button className="primary" disabled={busy||refreshing||!loaded||(!paymentStatus||(termsRequired&&(!paymentStatus.termos||!accepted)))||(selected.codigo!=='free'&&(!available||![11,14].includes(cpf.replace(/\D/g,'').length)))} onClick={()=>void change()}>{selected.codigo==='free'?'Confirmar alteração':'Continuar para pagamento'}</button><button disabled={busy} onClick={()=>setSelected(null)}>Cancelar</button></div></section>}
   {admin&&<section className="panel billing-history"><div className="billing-heading"><h3>Histórico de pagamentos confirmados</h3></div>{payments.length?<div className="tablewrap"><table><thead><tr><th>Plano</th><th>Valor</th><th>Confirmação</th><th>Ambiente / situação</th></tr></thead><tbody>{payments.map(p=><tr key={p.pagamento_id}><td>{plans.find(x=>x.codigo===p.plano_codigo)?.nome||p.plano_codigo}</td><td>{money(p.valor_centavos)}</td><td>{new Date(p.confirmado_em).toLocaleString('pt-BR')}</td><td>{p.ambiente==='production'?'Real':'Teste'} · {p.status&&!['CONFIRMED','RECEIVED'].includes(p.status)?'Em revisão / estorno':'Confirmado'}</td></tr>)}</tbody></table></div>:<p>Nenhum pagamento registrado.</p>}</section>}
+  {admin&&<AcceptanceHistory token={token} revision={refresh+revision+(busy?1:0)}/>}
   <p className="billing-footer">{paymentStatus?.ambiente==='production'?'Cobrança real · recorrência mensal por Pix.':termsRequired?'Ambiente de testes · recorrência mensal simulada.':'Ambiente de testes · sem cobrança recorrente nesta versão.'}</p>
  </div>
 }
