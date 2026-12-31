@@ -3,7 +3,7 @@ import {installOperations} from './operations.js';
 import {installNetworkInventory} from './network-inventory.js';
 import {installCheckout,confirm} from './checkout.js';
 import {installRecurringBilling,reconcileRecurring} from './recurring-billing.js';
-import {billingMode} from './billing-policy.js';
+import {billingMode,billingConfig,billingDocument} from './billing-policy.js';
 import {installAcceptanceHistory} from './acceptance-history.js';
 import { installPlatform } from './platform.js';
 import { acessoAtivo, assinatura, instalarSaas } from './saas.js';
@@ -385,6 +385,28 @@ instalarSaas(app,pool,auth,asyncRoute);
 await migrate('008_recurring_billing');
 await migrate('011_financial_dashboard');
 installAcceptanceHistory(app,pool,auth,asyncRoute);
+// Non-secret startup diagnostics: expose only configuration checks, never key or token values.
+{
+ const cfg=billingConfig();
+ const validMode=['legacy','sandbox','production'].includes(cfg.mode);
+ const e=process.env;
+ const missing=[];
+ if(!validMode)missing.push('ASAAS_BILLING_MODE');
+ else if(cfg.production){
+  if(e.ASAAS_PRODUCTION_ENABLED!=='true')missing.push('ASAAS_PRODUCTION_ENABLED');
+  if(!cfg.key||cfg.key===e.ASAAS_API_KEY?.trim()||cfg.key.startsWith('$aact_hmlg_'))missing.push('ASAAS_PRODUCTION_API_KEY');
+  if(cfg.token.length<32||cfg.token===e.ASAAS_WEBHOOK_TOKEN?.trim())missing.push('ASAAS_PRODUCTION_WEBHOOK_TOKEN');
+  if((e.TECHTAG_LEGAL_PROVIDER?.trim()||'').length<8)missing.push('TECHTAG_LEGAL_PROVIDER');
+  if((e.TECHTAG_LEGAL_ADDRESS?.trim()||'').length<10)missing.push('TECHTAG_LEGAL_ADDRESS');
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e.TECHTAG_SUPPORT_EMAIL?.trim()||''))missing.push('TECHTAG_SUPPORT_EMAIL');
+  if((e.TECHTAG_DATA_RETENTION?.trim()||'').length<15)missing.push('TECHTAG_DATA_RETENTION');
+  if(e.TECHTAG_TERMS_APPROVED_HASH!==billingDocument().hash)missing.push('TECHTAG_TERMS_APPROVED_HASH');
+ }else{
+  if(e.ASAAS_SANDBOX_ENABLED!=='true')missing.push('ASAAS_SANDBOX_ENABLED');
+  if(!cfg.key)missing.push('ASAAS_API_KEY');
+ }
+ console.info('[billing-config] '+JSON.stringify({modo:validMode?cfg.mode:'invalido',habilitado:cfg.mode==='legacy'?missing.length===0:cfg.configured,pendencias:missing}));
+}
 if(billingMode()!=='legacy')installRecurringBilling(app,pool,auth,asyncRoute);
 if(['legacy','sandbox'].includes(billingMode()))installCheckout(app,pool,auth,asyncRoute);
 await migrate('002_platform');
