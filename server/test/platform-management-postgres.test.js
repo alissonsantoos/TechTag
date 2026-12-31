@@ -41,6 +41,12 @@ test('owner routes: cross-institution list, edit, block, archive, restore and au
   assert.equal((await patch(member,{acao:'bloquear'},admin)).status,403);
   assert.deepEqual(await (await get('access')).json(),{allowed:true});
   assert.deepEqual(await (await get('access',admin)).json(),{allowed:false});
+  assert.equal((await get('resumo',admin)).status,403);
+  const total=await (await get('resumo')).json();assert.equal(total.instituicoes,2);assert.equal(total.usuarios_ativos,3);assert.equal(total.equipamentos,0);
+  assert.equal((await get('cobrancas-pendentes',admin)).status,403);
+  assert.equal((await get('cobrancas-pendentes')).status,200);
+  assert.equal((await get('recorrencias')).status,200);
+  const action=await fetch(base+'recorrencias/'+randomUUID()+'/acao',{method:'POST',headers:{'x-test-user':owner,'Content-Type':'application/json'},body:JSON.stringify({acao:'verificar'})});assert.equal(action.status,404);
   const list=await (await get('usuarios')).json();assert.equal(list.itens.length,3);assert.ok(!JSON.stringify(list).includes('never-return'));
   assert.equal((await get('usuarios?q=Cliente')).status,200);
   assert.equal((await patch(owner,{acao:'bloquear'})).status,409);
@@ -55,6 +61,10 @@ test('owner routes: cross-institution list, edit, block, archive, restore and au
   assert.equal((await patch(member,{acao:'reativar'})).status,200);
   assert.equal((await get('access',member)).status,200);
   const audit=await (await get('auditoria')).json();assert.equal(audit.length,4);assert.ok(!JSON.stringify(audit).includes('never-return'));
+  const rename=await fetch(base+'instituicoes/'+j,{method:'PATCH',headers:{'x-test-user':owner,'Content-Type':'application/json'},body:JSON.stringify({nome:'Empresa renovada'})});assert.equal(rename.status,200);
+  assert.equal((await client.query('SELECT nome FROM instituicoes WHERE id=$1',[j])).rows[0].nome,'Empresa renovada');
+  const institutions=await (await get('instituicoes')).json();assert.equal(institutions.find(r=>r.id===j).cobranca_aberta,false);
+  assert.ok((await (await get('auditoria')).json()).some(r=>r.acao==='instituicao'));
   const plan=await fetch(base+'instituicoes/'+j+'/assinatura',{method:'PATCH',headers:{'x-test-user':owner,'Content-Type':'application/json'},body:JSON.stringify({plano_codigo:'enterprise',status:'ativa',expira_em:null})});assert.equal(plan.status,200);
   assert.equal((await client.query('SELECT plano_codigo FROM assinaturas WHERE instituicao_id=$1',[j])).rows[0].plano_codigo,'enterprise');
  }finally{if(http)await new Promise(resolve=>http.close(resolve));await client.query('DROP SCHEMA IF EXISTS '+schema+' CASCADE');await client.end();if(prev===undefined)delete process.env.SUPER_ADMIN_USER_ID;else process.env.SUPER_ADMIN_USER_ID=prev;}
