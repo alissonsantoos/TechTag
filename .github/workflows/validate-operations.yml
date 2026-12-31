@@ -73,3 +73,21 @@ jobs:
       - run: npm run typecheck
       - run: node --experimental-strip-types --test test/mobile-session.test.mjs
       - run: npx expo-doctor
+  windows-agent:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validar scripts no Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          Get-ChildItem agent/windows/*.ps1 | ForEach-Object {
+            $tokens=$null
+            $errors=$null
+            [System.Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$tokens,[ref]$errors) | Out-Null
+            if($errors.Count){$errors | Format-List | Out-String | Write-Error;exit 1}
+          }
+      - name: Testar coleta local sem transmitir dados
+        shell: powershell
+        run: |
+          $result = & agent/windows/Collect-TechTag.ps1 -Preview | ConvertFrom-Json
+          if(-not $result.dispositivos[0].hostname -or -not $result.dispositivos[0].os){throw 'Coleta de hardware invalida'}
