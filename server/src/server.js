@@ -624,12 +624,13 @@ async function asaasProductionPreflight(){
   }catch{return {http:0}}
  };
  const [account,hooks]=await Promise.all([get('/myAccount/status/'),get('/webhooks?limit=100')]);
- const status=account.body?.general;
- const general=['APPROVED','PENDING','AWAITING_APPROVAL','REJECTED'].includes(status)?status:null;
+ const safeStatus=value=>['APPROVED','PENDING','AWAITING_APPROVAL','REJECTED','NOT_REQUIRED','EXPIRED'].includes(value)?value:null;
+ const general=safeStatus(account.body?.general);
+ const cadastral={dados_comerciais:safeStatus(account.body?.commercialInfo),dados_bancarios:safeStatus(account.body?.bankAccountInfo),documentacao:safeStatus(account.body?.documentation)};
  const required=['PAYMENT_CREATED','PAYMENT_UPDATED','PAYMENT_CONFIRMED','PAYMENT_RECEIVED','PAYMENT_OVERDUE','PAYMENT_DELETED','PAYMENT_REFUNDED','PAYMENT_REFUND_IN_PROGRESS','PAYMENT_CHARGEBACK_REQUESTED','PAYMENT_CHARGEBACK_DISPUTE','PAYMENT_AWAITING_CHARGEBACK_REVERSAL'];
  const matching=Array.isArray(hooks.body?.data)?hooks.body.data.filter(h=>h.url==='https://techtag-api.onrender.com/api/saas/webhook/asaas-recorrente'):[];
  const active=matching.find(h=>h.enabled===true&&h.interrupted!==true);
  const missing=active&&Array.isArray(active.events)?required.filter(event=>!active.events.includes(event)):required;
- console.info('[billing-preflight] '+JSON.stringify({conta_http:account.http,situacao:general,webhooks_http:hooks.http,webhook_encontrado:matching.length>0,webhook_ativo:!!active,token_confirmado:!!active&&typeof active.authToken==='string'&&active.authToken===cfg.token,eventos_pendentes:missing}));
+ console.info('[billing-preflight] '+JSON.stringify({conta_http:account.http,situacao:general,cadastral,webhooks_http:hooks.http,webhook_encontrado:matching.length>0,webhook_ativo:!!active,token_confirmado:!!active&&typeof active.authToken==='string'&&active.authToken===cfg.token,eventos_pendentes:missing}));
 }
 if(process.env.TECHTAG_ASAAS_PREFLIGHT==='true')void asaasProductionPreflight();
