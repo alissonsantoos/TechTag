@@ -5,7 +5,7 @@ test('real billing is fail closed, sandbox cannot supply real credentials, exact
  const sandbox={ASAAS_BILLING_MODE:'sandbox',ASAAS_SANDBOX_ENABLED:'true',ASAAS_API_KEY:'fake_sandbox_key',ASAAS_WEBHOOK_TOKEN:'s'.repeat(32)};
  assert.equal(billingConfig({}).configured,false);
  assert.equal(billingConfig(sandbox).configured,true);
- const production={...sandbox,ASAAS_BILLING_MODE:'production',ASAAS_PRODUCTION_ENABLED:'true',ASAAS_PRODUCTION_API_KEY:'fake_production_key',ASAAS_PRODUCTION_WEBHOOK_TOKEN:'p'.repeat(32),TECHTAG_LEGAL_PROVIDER:'Empresa teste',TECHTAG_SUPPORT_EMAIL:'test@example.invalid'};
+ const production={...sandbox,ASAAS_BILLING_MODE:'production',ASAAS_PRODUCTION_ENABLED:'true',ASAAS_PRODUCTION_API_KEY:'fake_production_key',ASAAS_PRODUCTION_WEBHOOK_TOKEN:'p'.repeat(32),TECHTAG_LEGAL_PROVIDER:'Empresa teste',TECHTAG_LEGAL_ADDRESS:'Rua de Teste, 100 — Brasil',TECHTAG_DATA_RETENTION:'Eliminação conforme política de teste',TECHTAG_SUPPORT_EMAIL:'test@example.invalid'};
  assert.equal(billingConfig(production).configured,false);
  production.TECHTAG_TERMS_APPROVED_HASH=billingDocument(production).hash;
  assert.equal(billingConfig(production).configured,true);
@@ -15,6 +15,14 @@ test('real billing is fail closed, sandbox cannot supply real credentials, exact
  assert.equal(billingConfig({...production,TECHTAG_LEGAL_PROVIDER:'Outro'}).configured,false);
  assert.equal(billingConfig({...production,ASAAS_PRODUCTION_ENABLED:'false'}).configured,false);
  assert.notEqual(billingDocument(production).hash,billingDocument(sandbox).hash);
+ assert.equal(billingConfig({...production,TECHTAG_LEGAL_ADDRESS:''}).configured,false);
+ assert.equal(billingConfig({...production,TECHTAG_DATA_RETENTION:''}).configured,false);
+ assert.equal(billingConfig({...production,TECHTAG_TERMS_APPROVED_HASH:'old-approval'}).configured,false);
+ assert.equal(billingDocument(sandbox).versao,'2026-12-31-v2');
+ for(let n=1;n<=12;n++)assert.match(billingDocument(sandbox).texto,new RegExp('(?:^|\\n)'+n+'\\. '));
+ assert.ok(billingDocument(sandbox).texto.includes('Cobranças fictícias'));
+ assert.ok(billingDocument(production).texto.includes(production.TECHTAG_LEGAL_ADDRESS));
+ assert.ok(billingDocument(production).texto.includes(production.TECHTAG_DATA_RETENTION));
 });
 test('calendar billing period and provider identity',()=>{
  assert.equal(monthEnd('2026-01-31'),'2026-02-28T03:00:00.000Z');
