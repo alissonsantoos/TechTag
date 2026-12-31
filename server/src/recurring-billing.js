@@ -76,10 +76,11 @@ async function recover(q,call){
  if(!Array.isArray(result?.data)||result.hasMore!==false||result.data.length>1)fail('A contratação precisa ser conferida pelo suporte.',409);
  return result.data[0]||null;
 }
-async function reconcile(pool,id,call=gateway,cancel=false){
+async function reconcile(pool,id,call=gateway,cancel=false,expectedId){
  const mode=billingMode();
  return locked(pool,id,async c=>{
   let q=await openSubscription(c,id,mode);
+  if(expectedId&&q?.id!==expectedId)fail('A recorrência selecionada mudou. Atualize a lista.',409);
   if(!q)return {ativa:false,liberada:true,mensagem:'Não há recorrência pendente.'};
   await c.query('UPDATE saas_recorrencias SET verificado_em=now() WHERE id=$1',[q.id]);
   if(q.status==='revisao'&&!cancel)return markReview(c,q);
