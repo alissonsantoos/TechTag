@@ -45,6 +45,11 @@ try{
     else{state.invoice=null;body={ativa:false,liberada:true,mensagem:'Você já pode escolher outro plano.'}}
    }
    else if(path==='/api/platform/access')body={allowed:owner};
+   else if(path==='/api/platform/resumo')body={instituicoes:1,usuarios:1,usuarios_ativos:1,bloqueados:0,arquivados:0,equipamentos:0,assinaturas_ativas:1,avaliacoes:0,pendentes:0,vencidas:0,planos:[{codigo:'professional',nome:'Professional',total:1}]};
+   else if(path==='/api/platform/instituicoes')body=[{id:'company',nome:'Empresa',tipo:'profissional',plano_codigo:'professional',plano_nome:'Professional',status:'ativa',usuarios:1,equipamentos:0,limite_usuarios:4,limite_equipamentos:500,expira_em:null,cobranca_aberta:false}];
+   else if(path==='/api/platform/instituicoes/company'||path==='/api/platform/instituicoes/company/assinatura'){assert.equal(route.request().method(),'PATCH');body={ok:true};}
+   else if(path==='/api/platform/recorrencias')body=[{id:'rec',instituicao:'Empresa',ambiente:'sandbox',plano_codigo:'professional',valor_centavos:7990,status:'ativa',subscription_id:'sub_test',periodo_pago_ate:null,recebido_centavos:7990,gerenciavel:true}];
+   else if(path==='/api/platform/recorrencias/rec/acao'){assert.equal(route.request().postDataJSON().acao,'verificar');body={ativa:true};}
    else if(path==='/api/platform/usuarios')body={itens:[{id:'member',nome:'Cliente teste',email:'cliente@example.invalid',papel:'membro',ativo:true,excluido_em:null,instituicao:'Empresa',plano_codigo:'professional',assinatura_status:'ativa',proprietario:false}],mais:false};
    else if(path.startsWith('/api/platform/usuarios/')){assert.equal(route.request().method(),'PATCH');assert.equal(route.request().postDataJSON().acao,'editar');body={ok:true};}
    else if(path==='/api/platform/auditoria')body=[];
@@ -70,7 +75,7 @@ try{
   await page.locator('input[type=password]').fill('senha12345');
   assert.equal(await page.getByRole('checkbox',{name:/Manter conectado/}).count(),0);
   await page.getByRole('button',{name:'Entrar',exact:true}).click();
-  await page.getByRole('heading',{name:owner?'Central administrativa':'Situação dos ativos'}).waitFor();
+  await page.getByRole('heading',{name:owner?'Visão geral':'Situação dos ativos'}).waitFor();
   return {page,errors,state};
  }
  const {page,errors,state}=await login('admin',data,true);
@@ -324,6 +329,10 @@ try{
  assert.deepEqual(member.errors,[]);
  await member.page.close();
  const owner=await login('admin',[],true,390,true);
+ await owner.page.getByText('Distribuição dos planos',{exact:true}).waitFor();
+ assert.ok(await owner.page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1));
+ await owner.page.getByRole('button',{name:'Abrir menu',exact:true}).click();
+ await owner.page.getByRole('button',{name:'Usuários',exact:true}).click();
  await owner.page.getByText('Cliente teste',{exact:true}).waitFor();
  assert.ok(!owner.state.paths.includes('/api/saas/assinatura'),'Owner não depende de assinatura');
  assert.ok(!owner.state.paths.includes('/api/equipamentos'),'Owner não carrega dados de cliente');
@@ -331,7 +340,27 @@ try{
  await owner.page.getByLabel('Nome',{exact:true}).fill('Cliente editado');
  await owner.page.getByRole('button',{name:'Salvar usuário'}).click();
  await owner.page.getByText('Alteração registrada com sucesso.').waitFor();
- await owner.page.reload();await owner.page.getByRole('heading',{name:'Central administrativa'}).waitFor();
+ await owner.page.reload();await owner.page.getByRole('heading',{name:'Usuários',exact:true}).waitFor();
+ await owner.page.getByRole('button',{name:'Abrir menu',exact:true}).click();
+ await owner.page.getByRole('button',{name:'Instituições',exact:true}).click();
+ await owner.page.getByRole('button',{name:'Editar',exact:true}).click();
+ await owner.page.getByLabel('Nome da instituição',{exact:true}).fill('Empresa atualizada');
+ await owner.page.getByRole('button',{name:'Salvar instituição'}).click();
+ await owner.page.getByText('Instituição atualizada.').waitFor();
+ await owner.page.getByRole('button',{name:'Abrir menu',exact:true}).click();
+ await owner.page.getByRole('button',{name:'Assinaturas',exact:true}).click();
+ await owner.page.getByRole('button',{name:'Editar',exact:true}).click();
+ await owner.page.getByLabel('Plano',{exact:true}).selectOption('enterprise');
+ await owner.page.getByRole('button',{name:'Salvar assinatura'}).click();
+ await owner.page.getByText('Assinatura atualizada.').waitFor();
+ await owner.page.getByRole('button',{name:'Abrir menu',exact:true}).click();
+ await owner.page.getByRole('button',{name:'Financeiro e aceites',exact:true}).click();
+ await owner.page.getByRole('button',{name:'Verificar',exact:true}).click();
+ await owner.page.getByText('Pagamento confirmado; consulte a validade atual.').waitFor();
+ await owner.page.getByRole('button',{name:'Alternar tema'}).click();
+ assert.equal(await owner.page.locator('html').getAttribute('data-theme'),'dark');
+ assert.ok(await owner.page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1));
+ await owner.page.getByRole('button',{name:'Abrir menu',exact:true}).click();
  await owner.page.getByRole('button',{name:'Auditoria',exact:true}).click();
  await owner.page.getByRole('heading',{name:'Auditoria administrativa'}).waitFor();
  assert.deepEqual(owner.errors,[]);await owner.page.close();

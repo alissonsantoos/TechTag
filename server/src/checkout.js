@@ -51,9 +51,10 @@ async function recover(gateway,q){
  if(result.data.length!==1||!paymentIdentityMatches(result.data[0],q))return {review:true};
  return {payment:result.data[0]};
 }
-export async function confirm(pool,id,gateway=asaas,cancel=false){
+export async function confirm(pool,id,gateway=asaas,cancel=false,expectedReference){
  return locked(pool,id,async c=>{
   const q=(await c.query('SELECT s.*,p.codigo,p.equipe,p.limite_usuarios,p.limite_equipamentos,a.status AS assinatura_status,a.plano_codigo AS atual FROM saas_checkout s JOIN planos p ON p.codigo=s.plano_codigo JOIN assinaturas a ON a.instituicao_id=s.instituicao_id WHERE s.instituicao_id=$1',[id])).rows[0];
+  if(expectedReference&&q?.referencia!==expectedReference)return {ativa:false,erro:'A cobrança selecionada mudou. Atualize a lista.'};
   if(!q)return {ativa:false,liberada:true,mensagem:'Não há cobrança pendente. Você pode escolher outro plano.'};
   const found=await recover(gateway,q);
   if(found.review)return review();
