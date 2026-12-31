@@ -22,7 +22,7 @@ try{
  async function login(role,rows,contracts,width=1440){
   const page=await browser.newPage({viewport:{width,height:1000}});
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
-  const state={logins:0,checks:0,authStatus:200,subscriptionStatus:200,paths:[],delayEquipment:0,invoice:null,paymentConfigured:true,plan:'professional',active:true,planExpiry:null,paymentOutcome:'release'};
+  const state={logins:0,checks:0,authStatus:200,subscriptionStatus:200,paths:[],delayEquipment:0,invoice:null,paymentConfigured:true,plan:'professional',active:true,planExpiry:null,paymentOutcome:'release',terms:null,acceptances:[]};
   const profile={usuario:{id:role,nome:'Usuário de teste',email:'ci@example.com',papel:role},instituicao:{id:'demo',nome:'Instituição de teste',tipo:'profissional'}};
   const inventory=rows.map(r=>({...r,resultado:null,conferido_em:null,observacoes:null}));
   await page.route('**/api/**',async route=>{
@@ -35,7 +35,10 @@ try{
    else if(path==='/api/saas/assinatura'){status=state.subscriptionStatus;body=status===200?{ativa:state.active,assinatura:{codigo:state.plan,nome:state.plan==='enterprise'?'Enterprise':'Professional',status:'ativa',contratos:contracts,documentos:contracts,limite_equipamentos:state.plan==='enterprise'?3000:500,limite_usuarios:state.plan==='enterprise'?15:4,expira_em:state.planExpiry},uso:{equipamentos:rows.length,usuarios:1}}:{erro:status===401?'Token expirado':'Servidor indisponível'}}
    else if(path==='/api/saas/planos')body=[{codigo:'professional',nome:'Professional',preco_centavos:7990,limite_equipamentos:500,limite_usuarios:4,contratos:true,documentos:true,equipe:true},{codigo:'enterprise',nome:'Enterprise',preco_centavos:19990,limite_equipamentos:3000,limite_usuarios:15,contratos:true,documentos:true,equipe:true}];
    else if(path==='/api/saas/pagamentos')body=[];
-   else if(path==='/api/saas/checkout/status')body={ambiente:'sandbox',configurado:state.paymentConfigured,motivo:state.paymentConfigured?null:'credencial_ausente'};
+   else if(path==='/api/saas/checkout/status')body={ambiente:'sandbox',configurado:state.paymentConfigured,motivo:state.paymentConfigured?null:'credencial_ausente',...(state.terms?{recorrente:true,termos:state.terms}:{})};
+   else if(path==='/api/saas/aceites')body={itens:state.acceptances,mais:false};
+   else if(path.startsWith('/api/saas/aceites/'))body={...state.acceptances.find(a=>a.id===path.split('/').at(-1)),documento:'Texto original do aceite'};
+
    else if(path==='/api/saas/checkout')body=state.invoice;
    else if(path==='/api/saas/checkout/confirmar'||path==='/api/saas/checkout/cancelar'){
     if(state.paymentOutcome==='confirmed'&&path.endsWith('/confirmar')){state.plan=state.invoice?.plano_codigo||state.plan;state.active=true;state.planExpiry=new Date(Date.now()+30*86400000).toISOString();state.invoice=null;body={ativa:true}}
@@ -200,6 +203,33 @@ try{
  await checkout.page.screenshot({path:'test-output/assinatura-confirmacao.png',fullPage:true});
  assert.deepEqual(checkout.errors,[]);
  await checkout.page.close();
+ // Recurring checkout requires the current version and permits downloading the immutable receipt.
+ const terms=await login('admin',data,true);
+ terms.state.terms={versao:'2026-12-31-v2',hash:'hash-test',texto:'Termos completos de teste'};
+ terms.state.acceptances=[{id:'aceite-test',instituicao_id:'demo',usuario_id:'admin',ambiente:'sandbox',plano_codigo:'professional',valor_centavos:7990,versao:'v1',documento_hash:'anterior',aceito_em:'2026-12-01T12:00:00Z'}];
+ await terms.page.getByRole('button',{name:'Minha assinatura',exact:true}).click();
+ await terms.page.getByText('Recorrência de teste disponível',{exact:true}).waitFor();
+ await terms.page.locator('.plan-card').filter({has:terms.page.getByRole('heading',{name:'Enterprise',exact:true})}).getByRole('button').click();
+ await terms.page.getByLabel('CPF/CNPJ de teste').fill('00000000000');
+ const continueButton=terms.page.getByRole('button',{name:'Continuar para pagamento'});
+ assert.ok(await continueButton.isDisabled());
+ await terms.page.getByText('Ler os termos completos',{exact:true}).click();
+ await terms.page.getByText('Termos completos de teste',{exact:true}).waitFor();
+ const downloadTerms=terms.page.waitForEvent('download');
+ await terms.page.getByRole('button',{name:'Baixar termos',exact:true}).click();
+ assert.equal((await downloadTerms).suggestedFilename(),'TechTag-Termos-2026-12-31-v2.txt');
+ await terms.page.getByRole('checkbox',{name:/Li e aceito os Termos/}).check();
+ assert.ok(await continueButton.isEnabled());
+ terms.state.terms={...terms.state.terms,hash:'hash-new'};
+ await terms.page.getByRole('button',{name:'Atualizar disponibilidade'}).click();
+ await terms.page.getByRole('button',{name:'Atualizar disponibilidade'}).waitFor();
+ await terms.page.waitForFunction(()=>!document.querySelector('.billing-terms-accept input').checked);
+ assert.ok(await continueButton.isDisabled());
+ const downloadReceipt=terms.page.waitForEvent('download');
+ await terms.page.getByRole('button',{name:'Baixar aceite',exact:true}).click();
+ assert.equal((await downloadReceipt).suggestedFilename(),'TechTag-Aceite-aceite-test.txt');
+ assert.deepEqual(terms.errors,[]);
+ await terms.page.close();
  // A remembered session from the prior release must not restore an indefinite login.
  const remembered=await login('admin',data,true);
  await remembered.page.evaluate(()=>{localStorage.setItem('techtag-web-remembered-session',JSON.stringify({token:'simulado',expiresAt:Date.now()+7*86400000}));sessionStorage.clear()});
