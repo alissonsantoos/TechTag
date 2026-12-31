@@ -164,3 +164,16 @@ aside>.brand{justify-content:center;margin:6px 0 18px;min-height:64px;font-size:
 .network-form label{display:grid;gap:6px;flex:1;min-width:160px}
 .network-secret input{width:100%;margin-bottom:12px}
 @media(max-width:640px){.network-toolbar input,.network-toolbar select{width:100%;flex:auto}.network-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.network-form{display:grid}.network-form label{min-width:0}}
+
+/* Contract preview and immutable acceptance history */
+.billing-terms{border:1px solid var(--border,#ced9e6);border-radius:12px;padding:16px;margin:16px 0;min-width:0}
+.billing-terms-header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.billing-terms-header h4{margin:0 0 4px;font-size:1rem}
+.billing-terms-test{font-size:.86rem;color:inherit;opacity:.82;margin:12px 0}
+.billing-terms details{border-top:1px solid var(--border,#ced9e6);padding-top:12px;margin-top:12px}
+.billing-terms summary{font-weight:600;cursor:pointer}
+.billing-terms-document{max-height:350px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.9rem;line-height:1.65;padding:12px 8px 0;overscroll-behavior:contain}
+.billing-terms-document p{margin:0 0 12px}
+.billing-terms-accept{display:flex!important;flex-direction:row!important;align-items:flex-start;gap:10px;margin-top:16px;line-height:1.5;font-size:.9rem}
+.billing-terms-accept input[type=checkbox]{width:19px;height:19px;flex:0 0 19px;margin:2px 0 0}
+.billing-history .tablewrap{overflow-x:auto}
