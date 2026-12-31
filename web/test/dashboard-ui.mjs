@@ -19,7 +19,7 @@ try{
  for(let i=0;i<50;i++){try{if((await fetch(root)).ok)break}catch{}if(i===49)throw Error('Preview não iniciou');await delay(100)}
  await mkdir('test-output',{recursive:true});
  browser=await chromium.launch({headless:true});
- async function login(role,rows,contracts,width=1440){
+ async function login(role,rows,contracts,width=1440,owner=false){
   const page=await browser.newPage({viewport:{width,height:1000}});
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
   const state={logins:0,checks:0,authStatus:200,subscriptionStatus:200,paths:[],delayEquipment:0,invoice:null,paymentConfigured:true,plan:'professional',active:true,planExpiry:null,paymentOutcome:'release',terms:null,acceptances:[]};
@@ -44,7 +44,10 @@ try{
     if(state.paymentOutcome==='confirmed'&&path.endsWith('/confirmar')){state.plan=state.invoice?.plano_codigo||state.plan;state.active=true;state.planExpiry=new Date(Date.now()+30*86400000).toISOString();state.invoice=null;body={ativa:true}}
     else{state.invoice=null;body={ativa:false,liberada:true,mensagem:'Você já pode escolher outro plano.'}}
    }
-   else if(path==='/api/platform/access')body={allowed:false};
+   else if(path==='/api/platform/access')body={allowed:owner};
+   else if(path==='/api/platform/usuarios')body={itens:[{id:'member',nome:'Cliente teste',email:'cliente@example.invalid',papel:'membro',ativo:true,excluido_em:null,instituicao:'Empresa',plano_codigo:'professional',assinatura_status:'ativa',proprietario:false}],mais:false};
+   else if(path.startsWith('/api/platform/usuarios/')){assert.equal(route.request().method(),'PATCH');assert.equal(route.request().postDataJSON().acao,'editar');body={ok:true};}
+   else if(path==='/api/platform/auditoria')body=[];
    else if(path==='/api/equipamentos')body=rows;
    else if(path==='/api/equipamentos/importacao'){
     assert.equal(new URL(route.request().url()).searchParams.get('modo'),'inventario');const payload=route.request().postDataJSON();
@@ -67,7 +70,7 @@ try{
   await page.locator('input[type=password]').fill('senha12345');
   assert.equal(await page.getByRole('checkbox',{name:/Manter conectado/}).count(),0);
   await page.getByRole('button',{name:'Entrar',exact:true}).click();
-  await page.getByRole('heading',{name:'Situação dos ativos'}).waitFor();
+  await page.getByRole('heading',{name:owner?'Central administrativa':'Situação dos ativos'}).waitFor();
   return {page,errors,state};
  }
  const {page,errors,state}=await login('admin',data,true);
@@ -320,5 +323,17 @@ try{
  await member.page.screenshot({path:'test-output/gestao-mobile.png',fullPage:true});
  assert.deepEqual(member.errors,[]);
  await member.page.close();
+ const owner=await login('admin',[],true,390,true);
+ await owner.page.getByText('Cliente teste',{exact:true}).waitFor();
+ assert.ok(!owner.state.paths.includes('/api/saas/assinatura'),'Owner não depende de assinatura');
+ assert.ok(!owner.state.paths.includes('/api/equipamentos'),'Owner não carrega dados de cliente');
+ await owner.page.getByRole('button',{name:'Editar',exact:true}).click();
+ await owner.page.getByLabel('Nome',{exact:true}).fill('Cliente editado');
+ await owner.page.getByRole('button',{name:'Salvar usuário'}).click();
+ await owner.page.getByText('Alteração registrada com sucesso.').waitFor();
+ await owner.page.reload();await owner.page.getByRole('heading',{name:'Central administrativa'}).waitFor();
+ await owner.page.getByRole('button',{name:'Auditoria',exact:true}).click();
+ await owner.page.getByRole('heading',{name:'Auditoria administrativa'}).waitFor();
+ assert.deepEqual(owner.errors,[]);await owner.page.close();
  console.log('Web UI validada: gráficos, indicadores separados, navegação, formulário, permissões e largura móvel.');
 }finally{if(browser)await browser.close();serve.kill()}
