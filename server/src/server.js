@@ -383,6 +383,7 @@ await migrate('004_requests');
 await migrate('005_direct');
 instalarSaas(app,pool,auth,asyncRoute);
 await migrate('008_recurring_billing');
+await migrate('011_financial_dashboard');
 installAcceptanceHistory(app,pool,auth,asyncRoute);
 if(billingMode()!=='legacy')installRecurringBilling(app,pool,auth,asyncRoute);
 if(['legacy','sandbox'].includes(billingMode()))installCheckout(app,pool,auth,asyncRoute);

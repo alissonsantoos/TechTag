@@ -45,6 +45,9 @@ try{
     else{state.invoice=null;body={ativa:false,liberada:true,mensagem:'Você já pode escolher outro plano.'}}
    }
    else if(path==='/api/platform/access')body={allowed:owner};
+   else if(path==='/api/platform/financeiro'){const params=new URL(route.request().url()).searchParams;const env=params.get('ambiente'),mes=params.get('mes');body={ambiente:env,mes,configurado:env==='sandbox',ambiente_integracao:'sandbox',atualizado_em:new Date().toISOString(),indicadores:{recebido_centavos:env==='production'?2990:7990,em_aberto_centavos:7990,vencido_centavos:2990,clientes_em_dia:1,clientes_em_atraso:1,clientes_aguardando:0,clientes_revisao:0,acessos_vencidos:1,conciliacao_pendente:0,ultima_conciliacao:new Date().toISOString()},evolucao:[{mes,valor_centavos:env==='production'?2990:7990}]};}
+   else if(path==='/api/platform/financeiro/clientes'){const env=new URL(route.request().url()).searchParams.get('ambiente');body={itens:[{id:'company',nome:'Empresa financeira',plano_codigo:'professional',plano_nome:'Professional',plano_cobranca:'professional',assinatura_status:'ativa',expira_em:'2020-01-01T00:00:00Z',recorrencia_id:'rec',recorrencia_status:'ativa',financeiro_conciliado_em:new Date().toISOString(),gerenciavel:env==='sandbox',em_aberto_centavos:7990,vencido_centavos:2990,recebido_mes_centavos:0,ultimo_pagamento:null,proximo_vencimento:'2020-01-01',financeiro:'atraso',acesso:'vencido'}],mais:false};}
+   else if(path==='/api/platform/financeiro/cobrancas'){const params=new URL(route.request().url()).searchParams;assert.equal(params.get('filtro'),'vencida');body={itens:[{pagamento_id:'pay_test',instituicao:'Empresa financeira',plano_codigo:'professional',valor_centavos:2990,vencimento:'2020-01-01',confirmado_em:null,observado_em:new Date().toISOString(),situacao:'vencida',origem:'recorrencia'}],mais:false};}
    else if(path==='/api/platform/resumo')body={instituicoes:1,usuarios:1,usuarios_ativos:1,bloqueados:0,arquivados:0,equipamentos:0,assinaturas_ativas:1,avaliacoes:0,pendentes:0,vencidas:0,planos:[{codigo:'professional',nome:'Professional',total:1}]};
    else if(path==='/api/platform/instituicoes')body=[{id:'company',nome:'Empresa',tipo:'profissional',plano_codigo:'professional',plano_nome:'Professional',status:'ativa',usuarios:1,equipamentos:0,limite_usuarios:4,limite_equipamentos:500,expira_em:null,cobranca_aberta:false}];
    else if(path==='/api/platform/instituicoes/company'||path==='/api/platform/instituicoes/company/assinatura'){assert.equal(route.request().method(),'PATCH');body={ok:true};}
@@ -360,6 +363,21 @@ try{
  await owner.page.getByRole('button',{name:'Alternar tema'}).click();
  assert.equal(await owner.page.locator('html').getAttribute('data-theme'),'dark');
  assert.ok(await owner.page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1));
+ await owner.page.getByRole('button',{name:'Abrir menu',exact:true}).click();
+ await owner.page.getByRole('button',{name:'Painel financeiro',exact:true}).click();
+ await owner.page.getByText('Empresa financeira',{exact:true}).waitFor();
+ await owner.page.getByRole('heading',{name:'Recebimentos confirmados'}).waitFor();
+ assert.ok(await owner.page.getByRole('button',{name:'Verificar Asaas'}).isDisabled());
+ await owner.page.getByRole('button',{name:'Sandbox',exact:true}).click();
+ await owner.page.getByText('Simulação · sem dinheiro real',{exact:true}).waitFor();
+ await owner.page.getByRole('button',{name:'Verificar Asaas'}).click();
+ await owner.page.getByText('Consulta concluída. Confira a situação atualizada.').waitFor();
+ await owner.page.locator('.finance-stats article').filter({hasText:'Em atraso'}).getByRole('button',{name:'Consultar'}).click();
+ await owner.page.getByText('Empresa financeira',{exact:true}).waitFor();
+ assert.equal(await owner.page.getByRole('button',{name:'Extrato de cobranças'}).getAttribute('aria-pressed'),'true');
+ const financeCsv=owner.page.waitForEvent('download');await owner.page.getByRole('button',{name:'CSV da página'}).click();assert.match((await financeCsv).suggestedFilename(),/TechTag-Financeiro-sandbox-/);
+ assert.ok(await owner.page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),'Financeiro mobile sem rolagem horizontal');
+ await owner.page.screenshot({path:'test-output/financeiro-mobile-dark.png',fullPage:true});
  await owner.page.getByRole('button',{name:'Abrir menu',exact:true}).click();
  await owner.page.getByRole('button',{name:'Auditoria',exact:true}).click();
  await owner.page.getByRole('heading',{name:'Auditoria administrativa'}).waitFor();

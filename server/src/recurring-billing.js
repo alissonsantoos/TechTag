@@ -35,7 +35,13 @@ async function markReview(c,q){
 }
 // All access changes use the provider's authenticated response, never webhook body fields.
 async function applyPayment(c,q,p){
- if(!paymentMatchesRecurring(p,q))return false;
+ if(!paymentMatchesRecurring(p,q)||typeof p.status!=='string'||!p.status||p.status.length>64)return false;
+ // Store only provider-verified invoices. Financial visibility is separate from entitlement.
+ const observed=await c.query(`INSERT INTO saas_cobrancas_observadas(ambiente,pagamento_id,recorrencia_id,valor_centavos,vencimento,status,excluida)
+ VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(ambiente,pagamento_id) DO UPDATE
+ SET status=excluded.status,excluida=excluded.excluida,observado_em=now()
+ WHERE saas_cobrancas_observadas.recorrencia_id=excluded.recorrencia_id AND saas_cobrancas_observadas.valor_centavos=excluded.valor_centavos AND saas_cobrancas_observadas.vencimento=excluded.vencimento`,[q.ambiente,p.id,q.id,q.valor_centavos,p.dueDate,p.status,p.deleted===true]);
+ if(!observed.rowCount)return false;
  if((p.deleted&&!adverseStatuses.has(p.status))||(!paidStatuses.has(p.status)&&!adverseStatuses.has(p.status)))return true;
  const end=monthEnd(p.dueDate);
  const old=(await c.query('SELECT * FROM saas_recorrencia_pagamentos WHERE ambiente=$1 AND pagamento_id=$2',[q.ambiente,p.id])).rows[0];
@@ -108,10 +114,15 @@ async function reconcile(pool,id,call=gateway,cancel=false,expectedId){
   payments.sort((a,b)=>String(a.dueDate).localeCompare(String(b.dueDate)));
   let needsReview=false;
   for(const p of payments){
-   if(p.deleted&&!adverseStatuses.has(p.status))continue;
    if(!await applyPayment(c,q,p))needsReview=true;
   }
   if(needsReview&&!cancel)return markReview(c,q);
+  // A successful complete listing establishes freshness; deleted or no-longer-listed
+  // invoices are removed from the open balance, never from the payment ledger.
+  if(!needsReview){
+   await c.query('UPDATE saas_cobrancas_observadas SET excluida=true,observado_em=now() WHERE recorrencia_id=$1 AND NOT (pagamento_id=ANY($2::text[])) AND NOT excluida',[q.id,payments.map(p=>p.id)]);
+   await c.query('UPDATE saas_recorrencias SET financeiro_conciliado_em=now() WHERE id=$1',[q.id]);
+  }
   const next=payments.find(p=>!p.deleted&&['PENDING','OVERDUE'].includes(p.status));
   q.url=safeInvoiceUrl(next?.invoiceUrl);
   await c.query('UPDATE saas_recorrencias SET url=$2 WHERE id=$1',[q.id,q.url]);
@@ -212,7 +223,7 @@ export async function reconcileRecurring(pool){
  if(running||!config().configured)return;
  running=true;
  try{
-  const {rows}=await pool.query("SELECT instituicao_id FROM saas_recorrencias WHERE ambiente=$1 AND status IN ('reservada','pendente','ativa') AND (verificado_em IS NULL OR verificado_em < now() - CASE WHEN status='ativa' THEN interval '6 hours' ELSE interval '2 minutes' END) ORDER BY verificado_em ASC NULLS FIRST LIMIT 10",[billingMode()]);
+  const {rows}=await pool.query("SELECT instituicao_id FROM saas_recorrencias WHERE ambiente=$1 AND status IN ('reservada','pendente','ativa') AND (verificado_em IS NULL OR verificado_em < now() - CASE WHEN status='ativa' AND periodo_pago_ate>now()+interval '2 days' THEN interval '6 hours' WHEN status='ativa' THEN interval '15 minutes' ELSE interval '2 minutes' END) ORDER BY verificado_em ASC NULLS FIRST LIMIT 10",[billingMode()]);
   for(const r of rows)try{await reconcile(pool,r.instituicao_id)}catch{await pool.query('UPDATE saas_recorrencias SET verificado_em=now() WHERE instituicao_id=$1 AND ambiente=$2 AND status<>\'cancelada\'',[r.instituicao_id,billingMode()]);console.warn('[billing] Conciliação pendente; consulte a integração.')}
  }catch{console.warn('[billing] Não foi possível consultar recorrências.')}finally{running=false}
 }
