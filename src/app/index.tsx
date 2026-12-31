@@ -1,4 +1,5 @@
 import {contractTypeKeys,contractTypes,tipoContrato,contractTypeLabel,type TipoContrato} from '../shared/contracts';
+import {PlatformAdminMobile} from '../components/PlatformAdminMobile';
 import {OperationsMobile} from '../components/OperationsMobile';
 import {LixeiraMobile} from '../components/LixeiraMobile';
 import { CameraView, useCameraPermissions } from 'expo-camera';
@@ -386,6 +387,7 @@ function TelaInicial() {
     return () => { clearTimeout(timer); appState.remove(); };
   }, [prazoSessao]);
   const [planoMobile, setPlanoMobile] = useState<{ identidade:string; ativa:boolean; assinatura:{nome:string; codigo:string; expira_em:string|null; limite_equipamentos:number|null; limite_usuarios:number|null; contratos:boolean; equipe:boolean}|null; uso:{equipamentos:number; usuarios:number} }|null>(null);
+  const [ownerIdentity,setOwnerIdentity]=useState('');
   const [erroPlanoMobile,setErroPlanoMobile]=useState('');
   const [mostrarPlanoMobile,setMostrarPlanoMobile]=useState(false);
   const [operacoesIdentidade,setOperacoesIdentidade]=useState('');
@@ -395,9 +397,13 @@ function TelaInicial() {
     if (!verificarPrazo()) return;
     const consulta=++consultaPlanoRef.current;
     const prazo=prazoSessaoRef.current;
-    try { const r=await requisicaoApi<Omit<NonNullable<typeof planoMobile>,'identidade'>>('/api/saas/assinatura');
+    try { const p=await requisicaoApi<{allowed:boolean}>('/api/platform/access',{},TEMPO_LONGO_MS);
+      if(consultaPlanoRef.current!==consulta||sessaoAtiva.current!==identidade||prazoSessaoRef.current!==prazo||!sessaoVigente(prazo))return;
+      setOwnerIdentity(p.allowed?identidade:'');
+      if(p.allowed){setPlanoMobile(null);setErroPlanoMobile('');return;}
+      const r=await requisicaoApi<Omit<NonNullable<typeof planoMobile>,'identidade'>>('/api/saas/assinatura');
       if(consultaPlanoRef.current===consulta&&sessaoAtiva.current===identidade&&prazoSessaoRef.current===prazo&&sessaoVigente(prazo)){setPlanoMobile({...r,identidade});setErroPlanoMobile('');}
-    } catch(e){if(consultaPlanoRef.current===consulta&&sessaoAtiva.current===identidade&&prazoSessaoRef.current===prazo&&sessaoVigente(prazo)){setPlanoMobile(null);setErroPlanoMobile(e instanceof Error?e.message:'Não foi possível validar a assinatura.');}}
+    } catch(e){if(consultaPlanoRef.current===consulta&&sessaoAtiva.current===identidade&&prazoSessaoRef.current===prazo&&sessaoVigente(prazo)){setOwnerIdentity('');setPlanoMobile(null);setErroPlanoMobile(e instanceof Error?e.message:'Não foi possível validar a assinatura.');}}
   }
   useEffect(()=>{if(!API_CENTRAL_ATIVA||!usuarioLogado||!instituicaoId)return;void consultarPlanoMobile();const t=setInterval(()=>void consultarPlanoMobile(),30000);return()=>clearInterval(t);},[identidadePlano,usuarioLogado]);
 
@@ -961,7 +967,7 @@ function TelaInicial() {
     sessaoAtiva.current = '';
     credenciaisSegundoPlano.current = null;
     configurarToken(null);
-    setPlanoMobile(null); setMostrarPlanoMobile(false); setErroPlanoMobile(''); setOperacoesIdentidade('');
+    setOwnerIdentity(''); setPlanoMobile(null); setMostrarPlanoMobile(false); setErroPlanoMobile(''); setOperacoesIdentidade('');
     setUsuarioLogado(null);
     setEmailLogado('');
     setNomePerfil('');
@@ -2219,6 +2225,7 @@ function TelaInicial() {
   }
 
   const acessoVigente = !!usuarioLogado && sessaoVigente(prazoSessaoRef.current);
+  if (API_CENTRAL_ATIVA && acessoVigente && ownerIdentity===identidadePlano) return <PlatformAdminMobile key={identidadePlano} dark={escuro} onLogout={sairUsuario}/>;
   if (API_CENTRAL_ATIVA && acessoVigente && (mostrarPlanoMobile || !planoMobile || planoMobile.identidade!==identidadePlano || !planoMobile.ativa || (!!planoMobile.assinatura?.expira_em && Date.parse(planoMobile.assinatura.expira_em)<=Date.now()))) {
     const p=planoMobile?.identidade===identidadePlano?planoMobile:null;
     return <SafeAreaView style={e.loginArea}><ScrollView contentContainerStyle={{padding:24,gap:16}}>
