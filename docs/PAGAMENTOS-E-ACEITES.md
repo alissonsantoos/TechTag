@@ -9,6 +9,9 @@ O administrador escolhe o plano, lê o documento apresentado, confirma o valor e
 
 O cancelamento explícito encerra a geração de futuras cobranças; não é um estorno. Uma cobrança já paga permanece registrada. Após encerramento, é possível escolher outro plano. O período pago é preservado, salvo escolha explícita de outro plano, disputa ou bloqueio. Casos ambíguos de conexão, duplicidades e estornos exigem revisão no painel do Asaas, sem criar cobranças adicionais automaticamente.
 
+## Termos e comprovantes
+A versão 2026-12-31-v2 contém as 12 cláusulas dos Termos de Contratação e Aviso de Privacidade, incluindo inventário de rede, ciclo de cobrança, cancelamento, dados e responsabilidades. Em Sandbox, o texto está identificado como minuta e o aceite é de teste. Antes de contratar, o administrador pode ler e baixar o texto integral; a caixa de aceite precisa estar marcada e a API compara o hash e o preço atuais. Em Minha assinatura > Termos e aceites contratuais, o administrador pode baixar cada comprovante com o texto original, versão, hash, plano, preço, ambiente, data/hora e identificadores. O aceite não equivale a pagamento confirmado. A consulta é restrita à instituição autenticada. A tabela existente não é substituída nem alterada retroativamente.
+
 ## Homologação antes de produção
 1. Em banco exclusivo para teste, aplicar as migrations e rodar `npm test` na API e `npm run build` na Web.
 2. Usar dados fictícios para contratar cada plano, validar a fatura, simular pagamento no Sandbox, verificar ativação, renovação de período, histórico, reenvio de webhook, cancelamento e tentativa simultânea. Testar falha de comunicação, valor divergente, estorno e isolamento entre instituições.
@@ -18,6 +21,8 @@ O cancelamento explícito encerra a geração de futuras cobranças; não é um 
    - `ASAAS_PRODUCTION_API_KEY`: chave de produção com permissões de clientes, assinaturas e cobranças;
    - `ASAAS_PRODUCTION_WEBHOOK_TOKEN`: token de produção próprio de pelo menos 32 caracteres;
    - `TECHTAG_LEGAL_PROVIDER`: identificação completa e revisada do prestador;
+   - `TECHTAG_LEGAL_ADDRESS`: endereço comercial completo revisado;
+   - `TECHTAG_DATA_RETENTION`: política de retenção e descarte efetivamente aprovada e aplicável;
    - `TECHTAG_SUPPORT_EMAIL`: canal de atendimento e privacidade monitorado;
    - `TECHTAG_TERMS_APPROVED_HASH`: hash SHA-256 do documento completo efetivamente revisado, incluindo prestador e contato. Obter no endpoint autenticado `/api/saas/checkout/status` quando o modo de produção estiver selecionado mas desativado.
    - `ASAAS_BILLING_MODE=production` e, apenas após autorização, `ASAAS_PRODUCTION_ENABLED=true`.
