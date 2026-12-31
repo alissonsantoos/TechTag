@@ -1,9 +1,60 @@
 import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
-export function platformAllowed(user, configured=process.env.SUPER_ADMIN_USER_ID){return !!configured && user?.id===configured && user.ativo===true;}
+export function platformAllowed(user, configured=process.env.SUPER_ADMIN_USER_ID){return typeof configured==='string' && !!configured.trim() && user?.id===configured.trim().toLowerCase() && user.ativo===true;}
 export function installPlatform(app,pool,auth,wrap){
  const guard=(req,res,next)=>platformAllowed(req.user)?next():res.status(403).json({erro:'Acesso exclusivo da administração da plataforma.'});
- app.get('/api/platform/access',auth,(req,res)=>res.json({allowed:platformAllowed(req.user)}));
+ app.get('/api/platform/access',auth,(req,res)=>res.set('Cache-Control','no-store').json({allowed:platformAllowed(req.user)}));
+ // Owner routes deliberately bypass customer subscriptions, but never auth or the exact owner guard.
+ const userFields='id,instituicao_id,nome,email,papel,ativo,excluido_em,criado_em';
+ app.get('/api/platform/usuarios',auth,guard,wrap(async(req,res)=>{
+  const input=z.object({q:z.string().trim().max(150).default(''),status:z.enum(['todos','ativos','bloqueados','arquivados']).default('todos'),offset:z.coerce.number().int().min(0).max(100000).default(0)}).parse(req.query);
+  const rows=(await pool.query(`SELECT u.id,u.instituicao_id,u.nome,u.email,u.papel,u.ativo,u.excluido_em,u.criado_em,i.nome AS instituicao,a.plano_codigo,a.status AS assinatura_status,(u.id::text=$4) AS proprietario FROM usuarios u JOIN instituicoes i ON i.id=u.instituicao_id LEFT JOIN assinaturas a ON a.instituicao_id=i.id WHERE ($1='' OR strpos(lower(u.nome||' '||u.email||' '||i.nome),lower($1))>0) AND ($2='todos' OR ($2='ativos' AND u.ativo AND u.excluido_em IS NULL) OR ($2='bloqueados' AND NOT u.ativo AND u.excluido_em IS NULL) OR ($2='arquivados' AND u.excluido_em IS NOT NULL)) ORDER BY u.nome,u.id LIMIT 51 OFFSET $3`,[input.q,input.status,input.offset,req.user.id])).rows;
+  res.set('Cache-Control','no-store').json({itens:rows.slice(0,50),mais:rows.length>50});
+ }));
+ app.patch('/api/platform/usuarios/:id',auth,guard,wrap(async(req,res)=>{
+  const id=z.string().uuid().parse(req.params.id);
+  const input=z.discriminatedUnion('acao',[
+   z.object({acao:z.literal('editar'),nome:z.string().trim().min(2).max(120),email:z.string().trim().email().max(254),papel:z.enum(['admin','membro'])}).strict(),
+   ...['bloquear','reativar','arquivar','restaurar'].map(acao=>z.object({acao:z.literal(acao)}).strict())
+  ]).parse(req.body);
+  if(id===req.user.id)return res.status(409).json({erro:'A conta proprietária está protegida.'});
+  const c=await pool.connect();
+  try{
+   await c.query('BEGIN');
+   const scope=(await c.query('SELECT instituicao_id FROM usuarios WHERE id=$1',[id])).rows[0];
+   if(!scope){await c.query('ROLLBACK');return res.status(404).json({erro:'Usuário não encontrado.'});}
+   await c.query('SELECT id FROM instituicoes WHERE id=$1 FOR UPDATE',[scope.instituicao_id]);
+   const old=(await c.query('SELECT '+userFields+' FROM usuarios WHERE id=$1 FOR UPDATE',[id])).rows[0];
+   async function reject(message){await c.query('ROLLBACK');return res.status(409).json({erro:message});}
+   if(!old||old.instituicao_id!==scope.instituicao_id)return reject('A instituição mudou. Atualize a lista.');
+   if(old.excluido_em&&input.acao!=='restaurar')return reject('Restaure o usuário arquivado primeiro.');
+   if(input.acao==='restaurar'&&!old.excluido_em)return reject('Este usuário não está arquivado.');
+   const next={...old};
+   if(input.acao==='editar'){next.nome=input.nome;next.email=input.email.toLowerCase();next.papel=input.papel;}
+   else if(input.acao==='bloquear'){next.ativo=false;}
+   else if(input.acao==='arquivar'){next.ativo=false;next.excluido_em=new Date();}
+   else if(input.acao==='reativar'){next.ativo=true;}
+   else {next.excluido_em=null;next.ativo=false;}
+   if(old.ativo&&old.papel==='admin'&&(!next.ativo||next.papel!=='admin')){
+    const other=(await c.query("SELECT count(*) FILTER (WHERE ativo AND id<>$2)::int AS ativos,count(*) FILTER (WHERE ativo AND papel='admin' AND id<>$2)::int AS admins FROM usuarios WHERE instituicao_id=$1",[old.instituicao_id,id])).rows[0];
+    const open=(await c.query("SELECT 1 FROM saas_recorrencias WHERE instituicao_id=$1 AND status<>'cancelada' UNION ALL SELECT 1 FROM saas_checkout WHERE instituicao_id=$1 LIMIT 1",[old.instituicao_id])).rowCount;
+    if(!other.admins&&(other.ativos||open||next.ativo))return reject('Mantenha outro administrador ativo na instituição antes desta alteração.');
+   }
+   if(next.ativo&&!old.ativo&&next.papel!=='admin'){
+    const admins=(await c.query("SELECT 1 FROM usuarios WHERE instituicao_id=$1 AND ativo AND papel='admin' LIMIT 1",[old.instituicao_id])).rowCount;
+    if(!admins)return reject('Reative primeiro um administrador da instituição.');
+   }
+   const changed=old.email!==next.email||old.ativo!==next.ativo||old.papel!==next.papel;
+   const updated=(await c.query('UPDATE usuarios SET nome=$2,email=$3,papel=$4,ativo=$5,excluido_em=$6,atualizado_em=now(),senha_alterada_em=CASE WHEN $7 THEN now() ELSE senha_alterada_em END WHERE id=$1 RETURNING '+userFields,[id,next.nome,next.email,next.papel,next.ativo,next.excluido_em,changed])).rows[0];
+   if(changed)await c.query('DELETE FROM recuperacao_senhas WHERE email=$1 OR email=$2',[old.email,next.email]);
+   await c.query('INSERT INTO platform_usuario_auditoria(actor_id,usuario_id,instituicao_id,acao,antes,depois) VALUES($1,$2,$3,$4,$5,$6)',[req.user.id,id,old.instituicao_id,input.acao,JSON.stringify(old),JSON.stringify(updated)]);
+   await c.query('COMMIT');res.set('Cache-Control','no-store').json({ok:true});
+  }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
+ }));
+ app.get('/api/platform/auditoria',auth,guard,wrap(async(req,res)=>{
+  const rows=(await pool.query(`SELECT 'usuario-'||a.id AS id,a.actor_id,a.usuario_id,a.instituicao_id,i.nome AS instituicao,a.acao,a.antes,a.depois,a.criado_em FROM platform_usuario_auditoria a LEFT JOIN instituicoes i ON i.id=a.instituicao_id UNION ALL SELECT 'assinatura-'||a.id,a.actor_id,NULL,a.instituicao_id,i.nome,'assinatura',a.antes,a.depois,a.criado_em FROM saas_auditoria a LEFT JOIN instituicoes i ON i.id=a.instituicao_id ORDER BY criado_em DESC LIMIT 100`)).rows;
+  res.set('Cache-Control','no-store').json(rows);
+ }));
  app.get('/api/platform/instituicoes',auth,guard,wrap(async(req,res)=>{
   res.json((await pool.query(`SELECT i.id,i.nome,i.tipo,a.plano_codigo,a.status,a.expira_em,p.preco_centavos,(SELECT plano_codigo FROM saas_solicitacoes s WHERE s.instituicao_id=i.id AND s.status='pendente') AS solicitado,(SELECT count(*)::int FROM usuarios u WHERE u.instituicao_id=i.id AND u.ativo) usuarios,(SELECT count(*)::int FROM equipamentos e WHERE e.instituicao_id=i.id AND e.excluido_em IS NULL) equipamentos FROM instituicoes i JOIN assinaturas a ON a.instituicao_id=i.id JOIN planos p ON p.codigo=a.plano_codigo ORDER BY i.nome,i.id`)).rows);
  }));
@@ -24,6 +75,7 @@ export function installPlatform(app,pool,auth,wrap){
   const input=z.object({plano_codigo:z.enum(['free','individual','professional','enterprise','legado']),status:z.enum(['ativa','avaliacao','suspensa','cancelada']),expira_em:z.string().datetime().nullable()}).strict().parse(req.body);
   if(input.status==='avaliacao'&&!input.expira_em)return res.status(400).json({erro:'Informe o vencimento da avaliação.'});
   const c=await pool.connect();try{await c.query('BEGIN');const inst=(await c.query('SELECT tipo FROM instituicoes WHERE id=$1 FOR UPDATE',[id])).rows[0];if(!inst){await c.query('ROLLBACK');return res.status(404).json({erro:'Instituição não encontrada.'});}
+  if((await c.query("SELECT 1 FROM saas_recorrencias WHERE instituicao_id=$1 AND status<>'cancelada' UNION ALL SELECT 1 FROM saas_checkout WHERE instituicao_id=$1 LIMIT 1",[id])).rowCount){await c.query('ROLLBACK');return res.status(409).json({erro:'Existe uma recorrência aberta. Concilie ou encerre a renovação no fluxo de cobrança antes de alterar manualmente.'});}
   const p=(await c.query('SELECT * FROM planos WHERE codigo=$1',[input.plano_codigo])).rows[0];
   const uso=(await c.query('SELECT (SELECT count(*) FROM usuarios WHERE instituicao_id=$1 AND ativo) usuarios,(SELECT count(*) FROM equipamentos WHERE instituicao_id=$1 AND excluido_em IS NULL) equipamentos',[id])).rows[0];
   if((p.limite_usuarios!==null&&Number(uso.usuarios)>p.limite_usuarios)||(p.limite_equipamentos!==null&&Number(uso.equipamentos)>p.limite_equipamentos)){await c.query('ROLLBACK');return res.status(409).json({erro:'O consumo atual excede o plano escolhido.'});}
