@@ -608,3 +608,28 @@ ready=true;
 clearTimeout(bootTimer);
 console.info('[startup] TechTag API pronta; migrations concluídas e banco conectado.');
 
+
+// Explicit operator preflight: read-only Asaas requests after readiness. Never log
+// response bodies, identifiers, secrets or balance. Disable the flag after inspection.
+async function asaasProductionPreflight(){
+ const cfg=billingConfig();
+ if(!cfg.production||!cfg.key||cfg.key.startsWith('$aact_hmlg_')||cfg.key===process.env.ASAAS_API_KEY?.trim()){
+  console.info('[billing-preflight] configuração de produção não verificável');return;
+ }
+ const get=async path=>{
+  try{
+   const response=await fetch(cfg.endpoint+path,{method:'GET',headers:{access_token:cfg.key,Accept:'application/json','User-Agent':'TechTag/0.13.0'},redirect:'error',signal:AbortSignal.timeout(10000)});
+   if(!response.ok)return {http:response.status};
+   return {http:response.status,body:await response.json()};
+  }catch{return {http:0}}
+ };
+ const [account,hooks]=await Promise.all([get('/myAccount/status/'),get('/webhooks?limit=100')]);
+ const status=account.body?.general;
+ const general=['APPROVED','PENDING','AWAITING_APPROVAL','REJECTED'].includes(status)?status:null;
+ const required=['PAYMENT_CREATED','PAYMENT_UPDATED','PAYMENT_CONFIRMED','PAYMENT_RECEIVED','PAYMENT_OVERDUE','PAYMENT_DELETED','PAYMENT_REFUNDED','PAYMENT_REFUND_IN_PROGRESS','PAYMENT_CHARGEBACK_REQUESTED','PAYMENT_CHARGEBACK_DISPUTE','PAYMENT_AWAITING_CHARGEBACK_REVERSAL'];
+ const matching=Array.isArray(hooks.body?.data)?hooks.body.data.filter(h=>h.url==='https://techtag-api.onrender.com/api/saas/webhook/asaas-recorrente'):[];
+ const active=matching.find(h=>h.enabled===true&&h.interrupted!==true);
+ const missing=active&&Array.isArray(active.events)?required.filter(event=>!active.events.includes(event)):required;
+ console.info('[billing-preflight] '+JSON.stringify({conta_http:account.http,situacao:general,webhooks_http:hooks.http,webhook_encontrado:matching.length>0,webhook_ativo:!!active,token_confirmado:!!active&&typeof active.authToken==='string'&&active.authToken===cfg.token,eventos_pendentes:missing}));
+}
+if(process.env.TECHTAG_ASAAS_PREFLIGHT==='true')void asaasProductionPreflight();
