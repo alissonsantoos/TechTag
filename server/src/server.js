@@ -1,5 +1,6 @@
 import {identifyInventoryImport} from './inventory-import.js';
 import {installOperations} from './operations.js';
+import {installNetworkInventory} from './network-inventory.js';
 import {installCheckout,confirm} from './checkout.js';
 import {installRecurringBilling,reconcileRecurring} from './recurring-billing.js';
 import {billingMode} from './billing-policy.js';
@@ -388,6 +389,8 @@ installPlatform(app,pool,auth,asyncRoute);
 await migrate('006_operations');
 await migrate('007_contract_types');
 installOperations(app,pool,auth,asyncRoute);
+await migrate('009_network_inventory');
+installNetworkInventory(app,pool,auth,asyncRoute);
 app.get('/api/lixeira', auth, admin, asyncRoute(async (req,res)=>{
   const plano=await assinatura(pool,req.user.instituicao_id);
   const results=await Promise.all(trashResources.filter(t=>t!=='contratos'||plano?.contratos).map(async t=> (await pool.query(`SELECT *, '${t}' AS recurso FROM ${t} WHERE instituicao_id=$1 AND excluido_em IS NOT NULL`,[req.user.instituicao_id])).rows));
